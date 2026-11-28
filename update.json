@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packageName": "app.filmmerkezi.tv",
-  "versionCode": 42,
-  "versionName": "0.13.3",
+  "versionCode": 43,
+  "versionName": "0.13.4",
   "minSdk": 23,
-  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.3/Film-Merkezi-Android-TV-0.13.3.apk",
-  "size": 5593353,
-  "sha256": "a1037fe8e30aa508ff801f260db421fc656f9b4d7bc10879b212bf5443b47a53",
+  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.4/Film-Merkezi-Android-TV-0.13.4.apk",
+  "size": 9005554,
+  "sha256": "d08eb959b42b13fd6f6a41c25bed5657855455e70f4f603a34371871c26bfd03",
   "certificateSha256": "73753d46c206a8f651067541b12f5e038a5d207cca4bee21f8f984a27ed197ed",
-  "notes": "- İlk kurulumda depo araması otomatik açılıyor. Depoyu seçebilir, adresle ekleyebilir veya bu adımı atlayabilirsiniz.\n- Kurulabilir eklentiler seçili geliyor. Yükle düğmesiyle tek adımda kurulum tamamlanıyor ve Film Merkezi yeniden açılıyor.\n- Ana Sayfa’ya Çizgi Film/Anime ve Drama/Short satırları eklendi.\n- Tüm Siteler ve Site Yanıtları P kodlarını gösteriyor. Kurulu eklenti toplamı ve geçerli kataloğa katılanların sayısı ayrı görünüyor."
+  "notes": "- Film Merkezi, önceki katalog sonuçlarını saklıyor. Yeniden açtığınızda içerikler daha hızlı geliyor ve bağlantı yokken kayıtlı sonuçlar gösteriliyor.\n- Siteler yüklenirken açık katalog öncelik kazanıyor, ana sayfadaki diğer satırlar da sırayla doluyor.\n- Türkçe dublaj varsa öncelik kazanıyor. Türkçe ses bulunmazsa mevcut Türkçe altyazı açılıyor.\n- P016’daki AVIF afişler artık görüntülenebiliyor. P006’nın afiş düzeltmesi eklenti güncellemesiyle geliyor.\n- Oynatıcıda Kaydetmeden çık seçildiğinde içerik ekranına dönülüyor."
 }
