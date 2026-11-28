@@ -1,9 +1,9 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 
 val isolatedQa = providers.gradleProperty("qaIsolated").orNull == "true"
-val defaultAbis = listOf("armeabi-v7a", "arm64-v8a", "x86_64")
+val defaultAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
 val qaAbi = providers.gradleProperty("qaAbi").orNull
-require(qaAbi == null || isolatedQa && qaAbi in defaultAbis + "x86") {
+require(qaAbi == null || isolatedQa && qaAbi in defaultAbis) {
     "qaAbi requires qaIsolated=true and must name a supported ABI"
 }
 
@@ -14,10 +14,10 @@ android {
         applicationId = if(isolatedQa) "app.filmmerkezi.tv.qa" else "app.filmmerkezi.tv"
         minSdk = 23
         targetSdk = 36
-        versionCode = if(providers.gradleProperty("migrationBuild").orNull=="true")35 else 43
+        versionCode = if(providers.gradleProperty("migrationBuild").orNull=="true")35 else 44
         versionName = if(providers.gradleProperty("migrationBuild").orNull=="true") "0.11.5" else providers.gradleProperty("qaLabel").orNull?.let{
             require(it.matches(Regex("[a-z][a-z0-9-]{0,39}"))){"Invalid local QA label"};"local-$it"
-        }?:"0.13.4"
+        }?:"0.13.5"
         buildConfigField("boolean","MIGRATION",(providers.gradleProperty("migrationBuild").orNull=="true").toString())
         ndk { abiFilters += if(qaAbi == null) defaultAbis else listOf(qaAbi) }
         testInstrumentationRunner = if(providers.gradleProperty("distributionProbe").orNull=="true") "app.filmmerkezi.tv.updates.DistributionProbeRunner" else if(providers.gradleProperty("frameworkProbe").orNull=="true") "app.filmmerkezi.tv.probe.PreservationProbe" else "androidx.test.runner.AndroidJUnitRunner"
@@ -50,7 +50,11 @@ android {
         isCoreLibraryDesugaringEnabled = true
     }
     lint { abortOnError = true }
-    packaging { resources.excludes += listOf("META-INF/DEPENDENCIES", "META-INF/INDEX.LIST") }
+    packaging {
+        resources.excludes += listOf("META-INF/DEPENDENCIES", "META-INF/INDEX.LIST")
+        // The universal sideload APK carries all four AVIF libraries. Android extracts the matching one.
+        jniLibs.useLegacyPackaging = true
+    }
 }
 
 tasks.register<JavaExec>("exportSiteSpecs") {

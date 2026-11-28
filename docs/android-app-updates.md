@@ -7,7 +7,7 @@ Site veya çözümleyici değişikliği [eklenti SDK akışından](android-plugi
 README, Release ve uygulama içi güncelleme notlarının kapsamı [ortak GitHub yayın kurallarında](github-yayin-kurallari.md) tanımlıdır.
 
 1. `android/native/build.gradle.kts` içindeki versionCode'u artırın ve versionName'i değiştirin. Kalıcı APK sertifikasını koruyun.
-2. Değişen bölümün testleri ve lint sonrası küçültülmüş release APK'yı derleyin, yerel JKS ile [sign-release.ps1](../tools/sign-release.ps1) üzerinden imzalayın. APK'yı üzerine kurarak kayıtların korunduğunu doğrulayın.
+2. Değişen bölümün testleri ve lint sonrası küçültülmüş release APK'yı derleyin, yerel JKS ile [sign-release.ps1](../tools/sign-release.ps1) üzerinden imzalayın. APK'yı üzerine kurarak kayıtların korunduğunu doğrulayın. Yerel kütüphane paketlemesi değiştiğinde 32 bit `x86` ve `x86_64` emülatörlerde kurulumu ayrı sınayın.
 3. Kaynak commit/tag'ini GitHub'a gönderin. `v<versionName>` GitHub Release oluşturun; doğrulanmış APK'yı sabit dosya adıyla yükleyin. İmzalama JKS'sini/şifresini yüklemeyin.
 4. Kısa sürüm notunu UTF-8 dosyaya yazın. Depo yayıncı anahtarıyla feed üretin:
 
@@ -15,7 +15,7 @@ README, Release ve uygulama içi güncelleme notlarının kapsamı [ortak GitHub
 node tools/create-android-update.cjs --apk releases/Film-Merkezi-Android-TV-<surum>.apk --key <depo-disinda>/publisher.pem --notes <surum-notu.txt> --out <gecici-feed-klasoru>
 ```
 
-Araç APK imzasını apksigner ile doğrular; paket/sürüm/minSdk bilgisini gerçek APK'dan okur. Boyut, SHA-256 ve sertifika özeti gerçek dosyadan gelir. Link, `v<versionName>` Release ve APK dosya adından üretilir. APK'yı Release'ten indirip özetini doğrulamadan feed'i yayımlamayın.
+Araç APK imzasını apksigner ile doğrular; paket/sürüm/minSdk bilgisini gerçek APK'dan okur. Yerel kütüphane varsa `armeabi-v7a`, `arm64-v8a`, `x86` ve `x86_64` desteğini doğrular. Boyut, SHA-256 ve sertifika özeti gerçek dosyadan gelir. Link, `v<versionName>` Release ve APK dosya adından üretilir. APK'yı Release'ten indirip özetini doğrulamadan feed'i yayımlamayın.
 
 5. Son olarak `update.json` ve `update.sig` dosyalarını ana deponun köküne birlikte commit/push edin. Feed'in imzası özgün baytları kapsar; satır sonunu veya notları sonradan değiştirmeyin. Aynı versionCode farklı feed kabul edilmez; düzeltme de yeni sürüm gerektirir.
 

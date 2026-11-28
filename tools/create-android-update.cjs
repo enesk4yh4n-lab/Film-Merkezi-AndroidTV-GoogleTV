@@ -13,6 +13,12 @@ const cert=/Signer #1 certificate SHA-256 digest: ([a-f0-9]{64})/.exec(certifica
 const aapt=cp.execFileSync(path.join(tools,process.platform==='win32'?'aapt.exe':'aapt'),['dump','badging',apk],{encoding:'utf8',stdio:['ignore','pipe','pipe']});
 const packageLine=/package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'/.exec(aapt),minSdk=/sdkVersion:'(\d+)'/.exec(aapt);
 if(packageLine?.[1]!=='app.filmmerkezi.tv'||!minSdk)throw Error('APK identity could not be verified');
+const nativeCode=/^native-code: (.+)$/m.exec(aapt);
+if(nativeCode){
+    const supported=new Set(Array.from(nativeCode[1].matchAll(/'([^']+)'/g),match=>match[1]));
+    const missing=['armeabi-v7a','arm64-v8a','x86','x86_64'].filter(abi=>!supported.has(abi));
+    if(missing.length)throw Error(`The universal APK is missing ABI support: ${missing.join(', ')}`);
+}
 const version=packageLine[3],code=Number(packageLine[2]);if(!/^\d+\.\d+\.\d+$/.test(version)||code<36)throw Error('Only permanent-key release versions are accepted');
 const payload=fs.readFileSync(apk),notes=fs.readFileSync(o.notes,'utf8').trim();if(!notes||notes.length>4000||payload.length>64*1024*1024)throw Error('Feed limits');
 const feed={schemaVersion:1,packageName:packageLine[1],versionCode:code,versionName:version,minSdk:Number(minSdk[1]),url:`https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v${version}/${path.basename(apk)}`,size:payload.length,sha256:crypto.createHash('sha256').update(payload).digest('hex'),certificateSha256:cert,notes};
