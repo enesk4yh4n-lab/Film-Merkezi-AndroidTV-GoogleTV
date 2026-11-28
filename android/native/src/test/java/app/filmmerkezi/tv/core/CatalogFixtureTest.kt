@@ -32,9 +32,12 @@ class CatalogFixtureTest(private val name:String,private val row:JSONObject) {
             if(ref.has("error"))diffs.add("Expected rejection: "+ref.string("error"))
             else {
                 val expected=ref.getJSONObject("value")
+                // Preserve the captured reference while checking Android's episode-linked covers.
+                val androidPosters=row.optJSONObject("androidPosters")
                 fun compareCard(e:JSONObject,a:Card,prefix:String) {
                     fun cmp(key:String,value:Any?){
-                        val wanted=e.opt(key).takeUnless{it==JSONObject.NULL}
+                        val fixtureValue=e.opt(key).takeUnless{it==JSONObject.NULL}
+                        val wanted=if(key=="poster") androidPosters?.opt(e.string("pageUrl")) ?: fixtureValue else fixtureValue
                         fun norm(v:Any?):Any?=when {v is Number->v.toDouble();key in setOf("pageUrl","poster")&&v is String->site.catalogUrl(v)?:v;key=="language" && v is String->v.replace("Altyazı","Altyazılı").replace("Altyazılılı","Altyazılı");else->v}
                         if(norm(wanted)!=norm(value))diffs.add("$prefix.$key: expected=$wanted actual=$value")
                     }
