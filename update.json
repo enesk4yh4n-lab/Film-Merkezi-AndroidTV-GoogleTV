@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packageName": "app.filmmerkezi.tv",
-  "versionCode": 43,
-  "versionName": "0.13.4",
+  "versionCode": 44,
+  "versionName": "0.13.5",
   "minSdk": 23,
-  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.4/Film-Merkezi-Android-TV-0.13.4.apk",
-  "size": 9005554,
-  "sha256": "d08eb959b42b13fd6f6a41c25bed5657855455e70f4f603a34371871c26bfd03",
+  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.5/Film-Merkezi-Android-TV-0.13.5.apk",
+  "size": 7567930,
+  "sha256": "6e08c730495f20cad190776353ca11318f62edeba76f9d8113b88222917974ef",
   "certificateSha256": "73753d46c206a8f651067541b12f5e038a5d207cca4bee21f8f984a27ed197ed",
-  "notes": "- Film Merkezi, önceki katalog sonuçlarını saklıyor. Yeniden açtığınızda içerikler daha hızlı geliyor ve bağlantı yokken kayıtlı sonuçlar gösteriliyor.\n- Siteler yüklenirken açık katalog öncelik kazanıyor, ana sayfadaki diğer satırlar da sırayla doluyor.\n- Türkçe dublaj varsa öncelik kazanıyor. Türkçe ses bulunmazsa mevcut Türkçe altyazı açılıyor.\n- P016’daki AVIF afişler artık görüntülenebiliyor. P006’nın afiş düzeltmesi eklenti güncellemesiyle geliyor.\n- Oynatıcıda Kaydetmeden çık seçildiğinde içerik ekranına dönülüyor."
+  "notes": "- 32 bit x86 Android TV emülatörlerinde APK kurulum hatası düzeltildi.\n- Dört işlemci mimarisi tek pakette destekleniyor. Afiş kütüphaneleri sıkıştırıldığı için APK daha küçük."
 }
