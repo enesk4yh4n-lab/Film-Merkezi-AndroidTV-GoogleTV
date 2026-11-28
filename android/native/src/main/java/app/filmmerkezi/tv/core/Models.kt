@@ -66,11 +66,11 @@ data class UnifiedPage(val items: List<UnifiedItem>, val next: Map<String, PageC
 
 /** Interleave providers before deduplication, so a fast/full provider cannot own the first shelf. */
 object CatalogMerge {
-    fun pages(rows:Map<String,CatalogPage>):List<UnifiedItem> {
+    internal fun ordered(rows:Map<String,CatalogPage>):List<Card> {
         val lists=Sites.all.mapNotNull{rows[it.id]?.cards}
-        val cards=buildList{for(i in 0 until (lists.maxOfOrNull{it.size}?:0))for(list in lists)list.getOrNull(i)?.let{add(it)}}
-        return ContentIdentity.merge(cards)
+        return buildList{for(i in 0 until (lists.maxOfOrNull{it.size}?:0))for(list in lists)list.getOrNull(i)?.let{add(it)}}
     }
+    fun pages(rows:Map<String,CatalogPage>):List<UnifiedItem> = ContentIdentity.merge(ordered(rows))
 }
 
 object TextKey {

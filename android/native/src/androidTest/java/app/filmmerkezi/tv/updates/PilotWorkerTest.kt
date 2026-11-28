@@ -57,6 +57,15 @@ class PilotWorkerTest {
         org.junit.Assume.assumeTrue(File(folder,UpdateProtocol.INDEX).isFile)
         withSet(folder=folder,block=::checkPosterSize)
     }
+    @Test fun p006QaPackagesStartInWorker()=runBlocking {
+        val folder=File(context.getExternalFilesDir(null),"p006-qa")
+        org.junit.Assume.assumeTrue(File(folder,UpdateProtocol.INDEX).isFile)
+        withSet(folder=folder){client->
+            val entries=PluginInventory.modules(manager.store.snapshot().getJSONObject("packages")).values.associateBy{it.module.id}
+            assertEquals(setOf("p006","r006"),entries.keys)
+            for(entry in entries.values)assertEquals(1,client.probe(entry.key,payload("ddizi")).getInt("sdk"))
+        }
+    }
     fun productionPosterSetStartsInTheWorker()=runBlocking {
         val folder=File(context.getExternalFilesDir(null),"poster-release-test")
         withSet(folder=folder){client->

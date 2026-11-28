@@ -4,6 +4,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.selects.onTimeout
 
 data class SourcePool(val options:List<SourceOption>,val pending:Boolean,val progress:String="",val errors:List<SiteFailure> = emptyList())
 fun SourceOption.scoped()=if(id.startsWith(content.siteId+"|"))this else copy(id=content.siteId+"|"+TextKey.hash(content.pageUrl)+"|"+id,label=Sites.get(content.siteId).name+" · "+label)
@@ -63,16 +64,22 @@ class SourcePoolService(private val repository:CatalogRepository,private val wor
 
 /** Race metadata only; one winning source is handed to the sole decoder/player. */
 object FirstReadySource {
-    suspend fun await(pool:StateFlow<SourcePool>,onFailure:(SourceOption,Throwable)->Unit={_,_->},resolve:suspend(SourceOption)->ResolvedSource):Pair<SourceOption,ResolvedSource> = withTimeout(60000){
+    @OptIn(ExperimentalCoroutinesApi::class)
+    suspend fun await(pool:StateFlow<SourcePool>,onFailure:(SourceOption,Throwable)->Unit={_,_->},priority:(SourceOption)->Int={0},resolve:suspend(SourceOption)->ResolvedSource):Pair<SourceOption,ResolvedSource> = withTimeout(60000){
         supervisorScope{
             val changes=Channel<Unit>(Channel.CONFLATED);val results=Channel<Pair<SourceOption,Result<ResolvedSource>>>(2)
-            val observer=launch{pool.collect{changes.trySend(Unit)}};val tried=mutableSetOf<String>();val jobs=mutableListOf<Job>();var running=0;var last:Throwable?=null
+            val observer=launch{pool.collect{changes.trySend(Unit)}};val tried=mutableSetOf<String>();val jobs=mutableMapOf<String,Job>()
+            val ranks=mutableMapOf<String,Int>();var last:Throwable?=null
+            var fallback:Pair<SourceOption,ResolvedSource>?=null
+            var fallbackDeadline=0L
             try{
                 while(true){
-                    for(option in pool.value.options.filter{it.state==OptionState.AVAILABLE&&it.id !in tried}.take(2-running)){
+                    val fallbackRank=fallback?.let{priority(it.first)}?:-1
+                    val eligible=pool.value.options.filter{it.state==OptionState.AVAILABLE&&it.id !in tried&&priority(it)>fallbackRank}.sortedByDescending(priority)
+                    for(option in eligible.take(2-jobs.size)){
                         tried.add(option.id)
-                        running++
-                        jobs.add(launch {
+                        ranks[option.id]=priority(option)
+                        jobs[option.id]=launch {
                             val result = try {
                                 Result.success(resolve(option))
                             } catch (e: TimeoutCancellationException) {
@@ -84,23 +91,33 @@ object FirstReadySource {
                                 Result.failure(e)
                             }
                             results.send(option to result)
-                        })
+                        }
                     }
-                    if(running==0&&!pool.value.pending){
+                    if(fallback!=null&&ranks.values.none{it>fallbackRank})return@supervisorScope fallback
+                    if(jobs.isEmpty()&&!pool.value.pending){
                         val failure=pool.value.errors.singleOrNull()
                         throw last?:failure?.let{DataFailure(it.kind,it.message,"source-pool",it.code)}
                             ?:DataFailure(FailureKind.UNSUPPORTED,"Oynatılabilir kaynak bulunamadı","source-pool")
                     }
-                    val result=select<Pair<SourceOption,Result<ResolvedSource>>?>{results.onReceive{it};changes.onReceive{null}}
+                    val remaining=if(fallback==null)0 else ((fallbackDeadline-System.nanoTime())/1_000_000L).coerceAtLeast(0L)
+                    if(fallback!=null&&remaining==0L)return@supervisorScope fallback
+                    val result=select<Pair<SourceOption,Result<ResolvedSource>>?>{
+                        results.onReceive{it};changes.onReceive{null}
+                        if(fallback!=null)onTimeout(remaining){null}
+                    }
                     if(result!=null){
-                        running--
-                        if(result.second.isSuccess)return@supervisorScope result.first to result.second.getOrThrow()
+                        jobs.remove(result.first.id);ranks.remove(result.first.id)
+                        if(result.second.isSuccess){
+                            if(fallback==null)fallbackDeadline=System.nanoTime()+1_500_000_000L
+                            if(fallback==null||priority(result.first)>fallbackRank)fallback=result.first to result.second.getOrThrow()
+                            continue
+                        }
                         last=result.second.exceptionOrNull()
                         if(last!=null)onFailure(result.first,last)
                     }
                 }
                 @Suppress("UNREACHABLE_CODE") error("unreachable")
-            }finally{observer.cancel();jobs.forEach{it.cancel()};changes.close();results.close()}
+            }finally{observer.cancel();jobs.values.forEach{it.cancel()};changes.close();results.close()}
         }
     }
 }

@@ -4,6 +4,9 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import android.os.SystemClock
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.filmmerkezi.tv.R
 import app.filmmerkezi.tv.core.*
@@ -15,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -102,10 +106,28 @@ class CatalogNavigationCacheTest {
         try{
             fixture.start(customData=data)
             fixture.waitFor{fixture.tag("performance:1")!=null}
+            lateinit var header:View
             fixture.main{
+                header=fixture.activity.findViewById(R.id.tv_query)
                 assertNull(fixture.tag("home-row:2:previous"))
-                fixture.activity.findViewById<View>(R.id.tv_nav_movies).performClick()
             }
+            val samples=List(20){index->
+                val tab=if(index%2==0)R.id.tv_nav_movies else R.id.tv_nav_home
+                fixture.main{fixture.activity.findViewById<View>(tab).requestFocus()}
+                val started=SystemClock.elapsedRealtime()
+                fixture.ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                val drawn=CountDownLatch(1)
+                fixture.main{
+                    assertSame(header,fixture.activity.findViewById(R.id.tv_query))
+                    assertEquals(if(index%2==0)"MOVIES"else"HOME",fixture.activity.snapshotForUiTest().getString("screen"))
+                    header.postOnAnimation{drawn.countDown()}
+                }
+                assertTrue(drawn.await(2,TimeUnit.SECONDS))
+                SystemClock.elapsedRealtime()-started
+            }
+            val sorted=samples.sorted()
+            android.util.Log.i("CatalogSpeed","Warm DPAD navigation during pending catalog: p50=${sorted[9]}ms p95=${sorted[18]}ms n=${sorted.size}")
+            fixture.main{fixture.activity.findViewById<View>(R.id.tv_nav_movies).performClick()}
             fixture.waitFor{count()==7}
             fixture.main{assertTrue(fixture.activity.findViewById<View>(R.id.tv_nav_movies).hasFocus())}
             late.complete(Unit)

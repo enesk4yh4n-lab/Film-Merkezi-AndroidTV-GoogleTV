@@ -16,7 +16,7 @@ private fun View.cp(value:Int)=ClassicUi.u(context,value.toFloat())
 class PosterPresenter:Presenter() {
     class Holder(val box:LinearLayout,val image:ImageView,val title:TextView,val meta:TextView,val progress:ProgressBar,
         val badges:LinearLayout,val dubbed:ImageView,val subbed:ImageView,val sites:TextView):ViewHolder(box){
-        var poster:app.filmmerkezi.tv.core.Card?=null
+        var poster:app.filmmerkezi.tv.core.UnifiedItem?=null
     }
     override fun onCreateViewHolder(parent:ViewGroup):ViewHolder {
         val c=parent.context
@@ -56,10 +56,10 @@ class PosterPresenter:Presenter() {
         h.box.contentDescription=tile.label+" · "+ids.joinToString{app.filmmerkezi.tv.core.Sites.get(it).name}
         h.progress.visibility=if(tile.positionMs>0&&tile.durationMs>0)View.VISIBLE else View.INVISIBLE
         h.progress.progress=if(tile.durationMs>0)(tile.positionMs*100/tile.durationMs).coerceIn(0,100).toInt()else 0
-        h.poster=c
+        h.poster=tile.item
         if(h.box.isAttachedToWindow)loadPoster(h)
     }
-    private fun loadPoster(h:Holder)=Posters.load(h.image,h.poster,h.box.cp(123),h.box.cp(152))
+    private fun loadPoster(h:Holder)=Posters.load(h.image,h.poster?.card,h.box.cp(123),h.box.cp(152),h.poster?.alternatives.orEmpty())
     override fun onViewAttachedToWindow(holder:ViewHolder){super.onViewAttachedToWindow(holder);loadPoster(holder as Holder)}
     override fun onViewDetachedFromWindow(holder:ViewHolder){Posters.clear((holder as Holder).image);super.onViewDetachedFromWindow(holder)}
     override fun onUnbindViewHolder(viewHolder:ViewHolder){val h=viewHolder as Holder;h.poster=null;Posters.clear(h.image);h.box.tag=null;h.box.contentDescription=null;h.title.text="";h.meta.text=""}
@@ -159,9 +159,15 @@ class TvRowsFragment:RowsSupportFragment() {
             rows.clear();items.clear()
             sections.forEach{s->val a=if(arguments?.getBoolean("compact")==true)ArrayObjectAdapter(EpisodePresenter())else ArrayObjectAdapter(ShelfPresenters());items[s.id]=a;rows.add(ListRow(HeaderItem(s.id,s.title),a))}
         }
-        sections.forEach{s->items.getValue(s.id).setItems(s.tiles,tileDiff)}
+        val oldRowIndex=selectedPosition
+        sections.forEach{s->
+            val adapter=items.getValue(s.id)
+            if(adapter.size()!=s.tiles.size||s.tiles.indices.any{adapter[it]!=s.tiles[it]})adapter.setItems(s.tiles,tileDiff)
+        }
         if(selectedRow!=null&&selectedTile!=null){val section=sections.firstOrNull{it.id==selectedRow};val column=section?.tiles?.indexOfFirst{sameVisibleContent(selectedTile,it)}?:-1
-            if(column>=0)setSelectedPosition(sections.indexOf(section),false,ListRowPresenter.SelectItemViewHolderTask(column))}
+            val newRowIndex=sections.indexOf(section)
+            if(column>=0&&(newRowIndex!=oldRowIndex||column!=(columns[selectedRow]?:0)))
+                setSelectedPosition(newRowIndex,false,ListRowPresenter.SelectItemViewHolderTask(column))}
     }
     fun focusContent(){verticalGridView?.requestFocus()}
     fun restore(rowId:Long,key:String){

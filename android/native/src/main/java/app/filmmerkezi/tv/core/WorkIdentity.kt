@@ -216,8 +216,10 @@ object ContentIdentity {
             }}
         }
         return groups.sortedBy{g->g.cards.minOf{positions[it.ref.id]?:Int.MAX_VALUE}}.map{group->val g=group.cards
-            val preferred=g.maxBy{(if(facts(it).imdb.isNotBlank())16 else 0)+(if(facts(it).checked)8 else 0)+(if(it.poster.isNotBlank())2 else 0)}
+            val preferred=preferredCard(g)
             UnifiedItem(key(preferred),preferred.copy(title=cleanTitle(preferred.title,facts(preferred).year)),g.sortedBy{positions[it.ref.id]})
         }
     }
+    internal fun preferredCard(cards:List<Card>):Card =
+        cards.maxBy{(if(facts(it).imdb.isNotBlank())16 else 0)+(if(facts(it).checked)8 else 0)+(if(it.poster.isNotBlank())2 else 0)}
 }

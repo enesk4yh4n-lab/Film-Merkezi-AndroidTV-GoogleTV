@@ -6,6 +6,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlayerAvailabilityTest {
+    @Test fun responseBodyIoFailuresHaveNetworkDiagnostics(){
+        val readTimeout=java.net.SocketTimeoutException("timeout")
+        val closedBody=java.io.EOFException("unexpected end of stream")
+        assertEquals(FailureKind.TIMEOUT,providerIoFailure(readTimeout).kind)
+        assertEquals(FailureKind.NETWORK,providerIoFailure(closedBody).kind)
+        assertEquals("http",providerIoFailure(readTimeout).stage)
+    }
     private val installedSites = Sites.all.toList()
     private val knownSites = Sites.known.toList()
 

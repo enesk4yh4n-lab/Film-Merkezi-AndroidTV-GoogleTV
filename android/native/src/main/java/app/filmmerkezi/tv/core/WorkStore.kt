@@ -57,7 +57,7 @@ class WorkStore(context:Context,name:String="film-works.db"):AutoCloseable {
             val prepared=cards.map{input->val c=validateLegacy(input);val prior=read(db,"source=?",arrayOf(source(c))).singleOrNull()?.let(::validateLegacy)
                 val value=if(prior!=null&&input.identityEvidence!=null&&(input.identityEvidence.revision< (prior.identityEvidence?.revision?:0)))prior
                     else if(prior!=null&&c.identityEvidence?.detailChecked!=true)c.copy(year=c.year?:prior.year,imdbId=c.imdbId.ifBlank{prior.imdbId},originalTitle=c.originalTitle.ifBlank{prior.originalTitle},aliases=(c.aliases+prior.aliases).distinct(),identityEvidence=prior.identityEvidence,genres=c.genres.ifEmpty{prior.genres})else c
-                value.copy(workId=prior?.workId.orEmpty(),adultEvidence=value.adultEvidence?:prior?.adultEvidence)}
+                value.copy(workId=prior?.workId.orEmpty(),poster=value.poster.ifBlank{prior?.poster.orEmpty()},adultEvidence=value.adultEvidence?:prior?.adultEvidence)}
             val keys=prepared.flatMap(::tokens).distinct()
             keys.chunked(400).forEach{part->
                 db.rawQuery("SELECT DISTINCT s.card,s.work FROM sources s JOIN tokens t ON t.source=s.source WHERE t.token IN ("+part.joinToString(","){"?"}+") LIMIT 512",part.toTypedArray()).use{r->while(r.moveToNext()){val c=Contracts.readCard(JSONObject(r.getString(0))).copy(workId=r.getString(1));all[source(c)]=c}}
@@ -86,6 +86,32 @@ class WorkStore(context:Context,name:String="film-works.db"):AutoCloseable {
     suspend fun item(card:Card):UnifiedItem=observe(listOf(card)).single()
     /** Rebase a catalog cache on current page evidence without writing its older facts back. */
     suspend fun refresh(cards:List<Card>):List<UnifiedItem> = observe(io{db->cards.map{c->read(db,"source=?",arrayOf(source(c))).singleOrNull()?:c}})
+    /** Use already established work identities when reopening disk pages. A missing row falls back to observation. */
+    internal suspend fun cachedCatalog(cards:List<Card>):List<UnifiedItem>? = io{db->
+        val input=cards.distinctBy(::source)
+        val workBySource=mutableMapOf<String,String>()
+        fun collect(keys:List<String>,column:String,columns:Array<String>,read:(android.database.Cursor)->Unit){
+            for(chunk in keys.chunked(400)){
+                val parameters=chunk.joinToString(","){ "?" }
+                db.query("sources",columns,"$column IN ($parameters)",chunk.toTypedArray(),null,null,null).use{cursor->while(cursor.moveToNext())read(cursor)}
+            }
+        }
+        collect(input.map(::source),"source",arrayOf("source","work")){workBySource[it.getString(0)]=it.getString(1)}
+        if(workBySource.size!=input.size)return@io null
+        val works=input.map{workBySource.getValue(source(it))}.distinct()
+        val order=input.mapIndexed{index,card->source(card) to index}.toMap()
+        val variants=mutableMapOf<String,MutableList<Card>>()
+        collect(works,"work",arrayOf("work","card")){r->
+            val id=r.getString(0)
+            variants.getOrPut(id){mutableListOf()}.add(Contracts.readCard(JSONObject(r.getString(1))).copy(workId=id))
+        }
+        works.map{id->
+            val group=variants.getValue(id).sortedBy{order[source(it)]?:Int.MAX_VALUE}
+            val preferred=ContentIdentity.preferredCard(group)
+            val facts=ContentIdentity.facts(preferred)
+            UnifiedItem(id,preferred.copy(title=ContentIdentity.cleanTitle(preferred.title,facts.year),ref=preferred.ref.copy(kind=facts.kind)),group)
+        }
+    }
     suspend fun cached(id:String)=io{db->val key=canonical(db,id);read(db,"work=?",arrayOf(key)).takeIf{it.isNotEmpty()}?.let{UnifiedItem(key,it.first(),it)}}
     suspend fun sourceCard(ref:ContentRef)=io{db->read(db,"source=?",arrayOf(source(Card(ref,"")))).singleOrNull()}
     suspend fun canonicalId(id:String)=io{db->canonical(db,id)}

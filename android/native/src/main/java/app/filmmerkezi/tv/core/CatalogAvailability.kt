@@ -14,6 +14,8 @@ internal class CatalogAvailability(private val now:()->Long=System::currentTimeM
         val site=sites.getOrPut(id,::Site)
         site.until=0L;site.failures=0;site.generation++
     }
+    @Synchronized fun restore(id:String,until:Long){if(until>now()&&id !in sites)sites[id]=Site(2,until)}
+    @Synchronized fun pausedUntil(id:String):Long=sites[id]?.until?.takeIf{it>now()}?:0L
     @Synchronized fun result(ticket:Ticket,failure:SiteFailure?) {
         val site=sites[ticket.id]?:return
         if(site.generation!=ticket.generation)return

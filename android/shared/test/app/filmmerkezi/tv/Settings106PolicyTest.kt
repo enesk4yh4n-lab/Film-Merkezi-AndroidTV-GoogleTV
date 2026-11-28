@@ -20,6 +20,19 @@ class Settings106PolicyTest {
         assertFalse(PlaybackPreferencePolicy.subtitleAllowed(SubtitlePolicy.OFF,"en",true))
         assertTrue(PlaybackPreferencePolicy.subtitleAllowed(SubtitlePolicy.ON,"tr",false))
     }
+    @Test fun turkishIsTheDefaultAndOnlyExplicitLabelsFillMissingTrackLanguages(){
+        val preferences=PlaybackSettings()
+        assertEquals("tr",preferences.audio)
+        assertEquals("tr",preferences.text)
+        assertEquals(SubtitlePolicy.AUTO,preferences.subtitles)
+        assertEquals("tr",PlaybackPreferencePolicy.trackLanguage("und","Türkçe Dublaj"))
+        assertEquals("tr",PlaybackPreferencePolicy.trackLanguage(null,"Turkish"))
+        assertEquals("en",PlaybackPreferencePolicy.trackLanguage("eng","Türkçe"))
+        assertEquals("und",PlaybackPreferencePolicy.trackLanguage("und","Orijinal"))
+        assertEquals(2,PlaybackPreferencePolicy.turkishSourcePriority("Türkçe Dublaj"))
+        assertEquals(1,PlaybackPreferencePolicy.turkishSourcePriority("Türkçe Altyazılı"))
+        assertEquals(0,PlaybackPreferencePolicy.turkishSourcePriority("Almanca Dublaj"))
+    }
     @Test fun profilesStayWithinTheNormalPlaybackBufferBudget(){
         val mib = 1024 * 1024
         val smallHeap = 32L * mib

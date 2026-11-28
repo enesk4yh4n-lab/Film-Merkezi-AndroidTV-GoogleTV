@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.channels.Channel
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.LinkedHashMap
 
@@ -20,7 +21,7 @@ interface SiteProvider {
 }
 
 /** Failure in one provider cannot cancel successful providers. Unified mode is always on. */
-class CatalogRepository(private val network:WebTransport,private val works:WorkStore?=null,private val requestOptions:()->CatalogRequestOptions={CatalogRequestOptions()},private val metadataSites:()->Set<String> = {requestOptions().sites.toSet()},private val snapshots:CatalogSnapshots?=null) {
+class CatalogRepository(private val network:WebTransport,private val works:WorkStore?=null,private val requestOptions:()->CatalogRequestOptions={CatalogRequestOptions()},private val metadataSites:()->Set<String> = {requestOptions().sites.toSet()},private val snapshots:CatalogSnapshots?=null,private val networkAvailable:()->Boolean={true}) {
     private val parsing=Dispatchers.Default.limitedParallelism(1)
     private var providerRevision=-1L
     private var providerSnapshot:Map<String,NativeSiteProvider> = emptyMap()
@@ -34,8 +35,9 @@ class CatalogRepository(private val network:WebTransport,private val works:WorkS
     private val siteSlots=CatalogQueue()
     internal fun prioritizePlayback(active:Boolean)=siteSlots.prioritizePlayback(active)
     private val availability=CatalogAvailability()
+    private val manualRetries=mutableSetOf<String>()
     fun pausedFor(id:String)=availability.remaining(id)
-    fun retrySite(id:String){availability.reset(id);invalidatePages()}
+    fun retrySite(id:String){availability.reset(id);synchronized(manualRetries){manualRetries.add(id)};invalidatePages()}
     fun invalidatePages(){synchronized(cache){cache.clear();trimGeneration++}}
 
     suspend fun suggest(siteId:String,query:String):List<Card> = siteSlots.withSlot {
@@ -48,10 +50,10 @@ class CatalogRepository(private val network:WebTransport,private val works:WorkS
     fun observeSearch(query:String,cursors:Map<String,PageCursor> = emptyMap(),siteId:String?=null):Flow<UnifiedPage> =
         unified("search:$siteId:$query:$cursors",cursors,siteId,query){p,c->p.search(query,c)}
     fun observeBrowse(kind:ContentKind=ContentKind.MOVIE,cursors:Map<String,PageCursor> = emptyMap(),siteId:String?=null):Flow<UnifiedPage> =
-        unified("browse:$siteId:$kind:$cursors",cursors,siteId,persist=true,eligible={Sites.get(it).supports(kind)}){p,c->p.browse(kind,c)}
+        unified("browse:$siteId:$kind:$cursors",cursors,siteId,persist=true,verifyDetails=false,eligible={Sites.get(it).supports(kind)}){p,c->p.browse(kind,c)}
     fun observeFiltered(q:CatalogQuery,cursors:Map<String,PageCursor> = emptyMap(),siteId:String?=null):Flow<UnifiedPage>{
         val budget=java.util.concurrent.atomic.AtomicInteger(12)
-        return unified("filtered:$siteId:${q.signature}:$cursors",cursors,siteId,persist=true,eligible={Sites.get(it).supports(q.kind)}){p,c->p.filtered(q,c,check={budget.getAndDecrement()>0})}
+        return unified("filtered:$siteId:${q.signature}:$cursors",cursors,siteId,persist=true,verifyDetails=false,eligible={Sites.get(it).supports(q.kind)}){p,c->p.filtered(q,c,check={budget.getAndDecrement()>0})}
     }
     fun observeSection(section:CatalogSection,cursors:Map<String,PageCursor> = emptyMap(),siteId:String?=null):Flow<UnifiedPage> =
         unified("section:$section:$siteId:$cursors",cursors,siteId,eligible={section.routes(it).isNotEmpty()},verifyDetails=false,persist=true){p,c->p.section(section,c)}
@@ -62,60 +64,92 @@ class CatalogRepository(private val network:WebTransport,private val works:WorkS
         val cacheKey=key+":"+options.signature+":"+Sites.revision
         if(cursors.keys.any{id->selected.none{it.site.id==id}})throw DataFailure(FailureKind.PARSE,"Devam bağlantısı seçili siteye ait değil","pagination")
         val requested=selected.filter{cursors.isEmpty()||cursors.containsKey(it.site.id)}
-        val (generation,hit)=synchronized(cache){trimGeneration to cache[cacheKey]?.takeIf{System.currentTimeMillis()-it.first<60000}?.second}
+        val force=currentCoroutineContext()[CatalogVisit]?.refresh==true||siteId!=null&&synchronized(manualRetries){manualRetries.remove(siteId)}
+        val (generation,hit)=synchronized(cache){trimGeneration to cache[cacheKey]?.takeIf{!force&&System.currentTimeMillis()-it.first<60000}?.second}
         if(hit!=null){
             val cards=hit.items.flatMap{it.alternatives}
-            val items=if(works==null)hit.items else catalogPosters(works.refresh(cards),cards)
+            val items=if(works==null)hit.items else catalogPosters(works.cachedCatalog(cards)?:works.refresh(cards),cards)
             send(hit.copy(items=CatalogPresentation.project(items,options,cards.map{it.ref.id}.toSet())));return@channelFlow
         }
         val eligibleIds=requested.map{it.site.id}.toSet()
-        val diskKey=if(snapshots!=null&&persist&&cursors.isEmpty()&&requested.isNotEmpty()){
-            val stamp=requested.joinToString("|"){it.site.id+"="+it.site.base+"@"+Sites.catalogRevision(it.site.id)}
-            app.filmmerkezi.tv.updates.UpdateProtocol.sha("$key:${options.signature}:$stamp".toByteArray(Charsets.UTF_8))
-        }else null
+        val stamps=requested.associate{p->p.site.id to (p.site.id+"="+p.site.base+"@"+Sites.catalogRevision(p.site.id))}
+        val pauseKeys=stamps.mapValues{TextKey.hash(it.value)}
+        snapshots?.readPauses(pauseKeys)?.forEach(availability::restore)
+        val keys=if(snapshots!=null&&persist&&cursors.isEmpty())stamps.mapValues{(_,stamp)->
+            TextKey.hash(key.replaceFirst(":$siteId:",":")+":$stamp")
+        }else emptyMap()
         val diskGeneration=snapshots?.generation?:0L
-        val saved=diskKey?.let{CatalogPresentation.project(snapshots!!.read(it,eligibleIds),options)}
-            .orEmpty().flatMap{it.alternatives}.distinctBy{it.ref.id}
         val rows=linkedMapOf<String,CatalogPage>();val failures=linkedMapOf<String,SiteFailure>();val lock=Mutex()
-        var latest=UnifiedPage(emptyList(),emptyMap(),emptyList(),requestedSites=requested.size)
-        suspend fun publish(page:UnifiedPage,finished:Boolean=false){
-            val incomplete=page.coverage.filter{"section" in it.local}.map{it.siteId}.toSet()
-            val freshSites=page.siteCounts.keys-incomplete
-            val stale=saved.filter{it.ref.siteId !in freshSites && (!finished||it.ref.siteId in incomplete||
-                page.failures.any{f->f.siteId==it.ref.siteId})}
-            val items=if(stale.isEmpty())page.items else withContext(parsing){
-                val cards=(page.items.flatMap{it.alternatives}+stale).distinctBy{it.ref.id}
-                CatalogPresentation.project(ContentIdentity.merge(cards),options,cards.map{it.ref.id}.toSet())
-            }
-            send(if(stale.isEmpty())page else page.copy(items=items,cached=true))
+        val saved=snapshots?.readProviders(keys).orEmpty()
+        val completed=saved.filterValues{it.fresh&&!force}.keys.toMutableSet()
+        val stale=(saved.keys-completed).toMutableSet()
+        if(keys.isNotEmpty()&&saved.size<keys.size){
+            val stamp=stamps.values.joinToString("|")
+            val oldKey=app.filmmerkezi.tv.updates.UpdateProtocol.sha("$key:${options.signature}:$stamp".toByteArray(Charsets.UTF_8))
+            snapshots?.read(oldKey,eligibleIds).orEmpty().flatMap{it.alternatives}.distinctBy{it.ref.id}
+                .groupBy{it.ref.siteId}.filterKeys{it !in saved}.forEach{(id,cards)->rows[id]=CatalogPage(cards);stale.add(id)}
         }
-        publish(latest)
-        suspend fun snapshot()=UnifiedPage(withContext(parsing){CatalogMerge.pages(rows)}.let{items->
-            val cards=items.flatMap{it.alternatives}
-            works?.let{catalogPosters(it.observe(cards),cards)}?:items
-        }.let{CatalogPresentation.project(it,options,rows.values.flatMap{it.cards}.map{it.ref.id}.toSet())},
-            rows.mapNotNull{(id,r)->r.next?.let{id to it}}.toMap(),failures.values.toList(),
-            rows.mapValues{it.value.cards.size},rows.size+failures.size,requested.size,rows.values.mapNotNull{it.coverage}).also{latest=it}
-        supervisorScope {
-            requested.forEach { p -> launch {
+        saved.forEach{(id,value)->rows[id]=value.page}
+        suspend fun snapshot(reuse:Boolean=false)=withContext(parsing){
+            val listing=rows.values.flatMap{it.cards}
+            val merged=works?.let{
+                val ordered=CatalogMerge.ordered(rows)
+                val stored=if(reuse)it.cachedCatalog(ordered)else null
+                catalogPosters(stored?:it.observe(ordered),listing)
+            }?:CatalogMerge.pages(rows)
+            val fresh=rows.filterKeys{it in completed&&it !in failures}
+            UnifiedPage(CatalogPresentation.project(merged,options,listing.map{it.ref.id}.toSet()),
+                fresh.mapNotNull{(id,row)->row.next?.let{id to it}}.toMap(),failures.values.toList(),
+                fresh.mapValues{it.value.cards.size},completed.size,requested.size,fresh.values.mapNotNull{it.coverage},stale.any{rows[it]?.cards?.isNotEmpty()==true})
+        }
+        var latest=snapshot(reuse=true)
+        send(latest)
+        val pending=requested.filter{it.site.id !in completed}
+        if(pending.isNotEmpty()&&!withContext(Dispatchers.IO){networkAvailable()}){
+            val offline=pending.map{SiteFailure(it.site.id,FailureKind.NETWORK,"İnternet bağlantısı yok")}
+            send(latest.copy(failures=offline,completedSites=requested.size))
+            return@channelFlow
+        }
+        data class Update(val id:String,val page:CatalogPage?,val failure:SiteFailure?)
+        val updates=Channel<Update>(Channel.UNLIMITED)
+        launch {
+            try{supervisorScope { pending.forEach { p -> launch {
                 // Waiting for a slot is outside the per-site deadline.
+                val id=p.site.id
                 val (row,failure)=siteSlots.withSlot {
                     var result:CatalogPage?=null;var error:SiteFailure?=null
-                    val ticket=availability.request(p.site.id)
+                    val ticket=availability.request(id)
                     if(ticket==null)error=SiteFailure(p.site.id,FailureKind.ACCESS,"Site geçici olarak bekletiliyor")
                     else{
                         try { result=withTimeout(20000){read(p,cursors[p.site.id])} }
                         catch(e:CancellationException){if(e is TimeoutCancellationException)error=SiteFailure(p.site.id,FailureKind.TIMEOUT,"Site zaman aşımı")else throw e}
                         catch(e:Exception){error=SiteFailure(p.site.id,(e as? DataFailure)?.kind?:FailureKind.PARSE,e.message?:"Site hatası",(e as? DataFailure)?.httpCode)}
-                        availability.result(ticket,error)
+                        if(error==null||withContext(Dispatchers.IO){networkAvailable()})availability.result(ticket,error)
                     }
                     result to error
                 }
-                lock.withLock {
-                    row?.let{rows[p.site.id]=it};failure?.let{failures[p.site.id]=it}
-                    publish(snapshot())
-                }
-            } }
+                val pause=availability.pausedUntil(id)
+                if(pause>0L||failure==null)snapshots?.savePause(pauseKeys.getValue(id),pause)
+                if(row!=null&&row.coverage?.local?.contains("section")!=true)
+                    keys[id]?.let{snapshots?.writeProvider(it,id,row,diskGeneration)}
+                updates.send(Update(id,row,failure))
+            }}}}finally{updates.close()}
+        }
+        fun apply(update:Update){
+            val (id,row,failure)=update
+            completed.add(id)
+            row?.let{
+                if(it.coverage?.local?.contains("section")==true&&id in stale){
+                    rows[id]=it.copy(cards=(it.cards+rows[id]?.cards.orEmpty()).distinctBy{card->card.ref.id})
+                }else{rows[id]=it;stale.remove(id)}
+            }
+            failure?.let{failures[id]=it}
+        }
+        for(update in updates){
+            apply(update)
+            if(latest.items.isNotEmpty()&&completed.size<requested.size)delay(120)
+            while(true)apply(updates.tryReceive().getOrNull()?:break)
+            latest=snapshot();send(latest)
         }
         if(verifyDetails&&works!=null&&options.merge){
             val attempted=mutableSetOf<String>();val eligible=rows.values.flatMap{it.cards}.map{it.ref.id}.toSet()
@@ -127,17 +161,14 @@ class CatalogRepository(private val network:WebTransport,private val works:WorkS
                     }?:break
                     try{val checked=siteSlots.withSlot{provider(c.ref.siteId).detail(c).card};lock.withLock{
                             val row=rows[c.ref.siteId]?:return@withLock
-                            rows[c.ref.siteId]=row.copy(cards=row.cards.map{if(it.ref.id==c.ref.id)checked.copy(poster=it.poster.ifBlank{checked.poster}) else it});publish(snapshot())
+                            rows[c.ref.siteId]=row.copy(cards=row.cards.map{if(it.ref.id==c.ref.id)checked.copy(poster=it.poster.ifBlank{checked.poster}) else it});latest=snapshot();send(latest)
                     }}catch(e:CancellationException){throw e}catch(_:Exception){}
                 }
             }}}}
         }
-        val result=snapshot()
-        if(result.failures.isEmpty()&&result.coverage.none{"section" in it.local}){
-            val stillCurrent=synchronized(cache){if(generation==trimGeneration){cache[cacheKey]=System.currentTimeMillis() to result;true}else false}
-            publish(result,finished=true)
-            if(stillCurrent&&diskKey!=null)snapshots?.write(diskKey,result.items,diskGeneration)
-        }else publish(result,finished=true)
+        if(latest.failures.isEmpty()&&latest.coverage.none{"section" in it.local})synchronized(cache){
+            if(generation==trimGeneration)cache[cacheKey]=System.currentTimeMillis() to latest
+        }
     }
     private fun catalogPosters(items:List<UnifiedItem>,listing:List<Card>):List<UnifiedItem>{
         val posters=listing.filter{it.poster.isNotBlank()}.associate{it.ref.id to it.poster}

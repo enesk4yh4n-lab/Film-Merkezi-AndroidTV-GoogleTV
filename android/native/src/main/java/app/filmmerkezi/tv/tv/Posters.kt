@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.widget.ImageView
 import app.filmmerkezi.tv.R
 import app.filmmerkezi.tv.core.Card
+import app.filmmerkezi.tv.core.ContentIdentity
 import app.filmmerkezi.tv.core.Sites
 import com.bumptech.glide.*
 import com.bumptech.glide.load.DecodeFormat
@@ -37,20 +38,32 @@ internal object Posters {
         val dispatch=Dispatcher().apply{maxRequests=2;maxRequestsPerHost=2}
         val client=services.network.client.newBuilder().dispatcher(dispatch).connectionPool(ConnectionPool(2,30,TimeUnit.SECONDS))
             .callTimeout(10,TimeUnit.SECONDS).build()
-        Glide.get(context).registry.replace(GlideUrl::class.java,InputStream::class.java,OkHttpUrlLoader.Factory(client))
+        val glide=Glide.get(context)
+        glide.registry.replace(GlideUrl::class.java,InputStream::class.java,OkHttpUrlLoader.Factory(client))
+        val avif=PosterAvifDecoder(glide.registry.imageHeaderParsers,glide.arrayPool,glide.bitmapPool)
+        if(android.os.Build.VERSION.SDK_INT<31)
+            glide.registry.prepend(InputStream::class.java,android.graphics.Bitmap::class.java,avif)
+        else glide.registry.append(InputStream::class.java,android.graphics.Bitmap::class.java,avif)
         initialized=true
     }
-    fun load(view:ImageView,card:Card?,width:Int,height:Int) {
+    fun load(view:ImageView,card:Card?,width:Int,height:Int,alternatives:List<Card> = emptyList()) {
         if(!app.filmmerkezi.tv.settings.SettingsRepository.get(view.context).value.showPosters){clear(view);return}
-        val model=card?.poster?.takeIf{it.startsWith("https://")}?.let{
-            val site=Sites.get(card.ref.siteId)
+        fun model(candidate:Card?)=candidate?.poster?.takeIf{it.startsWith("https://")}?.let{
+            val site=Sites.get(candidate.ref.siteId)
             GlideUrl(app.filmmerkezi.tv.core.SiteAddresses.rebase(it,site),LazyHeaders.Builder().addHeader("Referer",site.base+"/").build())
         }
-        val fallback=placeholder(view,width,height)
-        Glide.with(view).asBitmap().load(model).override(width,height).centerCrop()
+        val logo=placeholder(view,width,height)
+        val manager=Glide.with(view)
+        fun request(url:GlideUrl?)=manager.asBitmap().load(url).override(width,height).centerCrop()
             .format(DecodeFormat.PREFER_RGB_565).disallowHardwareConfig()
             .diskCacheStrategy(DiskCacheStrategy.RESOURCE).dontAnimate()
-            .placeholder(fallback).error(fallback).fallback(fallback).into(view)
+            .placeholder(logo).error(logo).fallback(logo)
+        val primary=model(card)
+        val alternate=card?.let{current->alternatives.firstOrNull{it.ref.id!=current.ref.id&&it.ref.kind==current.ref.kind&&
+            it.poster.startsWith("https://")&&it.poster!=current.poster&&ContentIdentity.equivalent(current,it)}?.let(::model)}
+        val load=request(primary?:alternate)
+        if(primary!=null&&alternate!=null)load.error(request(alternate))
+        load.into(view)
     }
     private fun placeholder(view:ImageView,width:Int,height:Int):LayerDrawable {
         val logo=checkNotNull(view.context.getDrawable(R.drawable.classic_logo))

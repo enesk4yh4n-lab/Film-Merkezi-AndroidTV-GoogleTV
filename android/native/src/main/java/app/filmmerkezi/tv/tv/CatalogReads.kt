@@ -26,15 +26,19 @@ internal class CatalogReads(private val scope: CoroutineScope) {
     }
 
     private val reads = LinkedHashMap<String, Read>(12, 0.75f, true)
-    private var visible = emptySet<String>()
+    private var visible = emptyMap<String,Int>()
+    private val forceNext=mutableSetOf<String>()
 
-    fun prioritize(keys: Set<String>) {
+    fun prioritize(keys: Map<String,Int>) {
         visible = keys
-        reads.forEach { (key, read) -> read.visit.visible = key in visible }
+        reads.forEach { (key, read) ->
+            read.visit.priority=visible[key]?:0
+            read.visit.visible=key in visible
+        }
     }
 
     fun observe(key: String, load: () -> Flow<UnifiedPage>): Flow<UnifiedPage> = flow {
-        val read = reads[key] ?: Read(CatalogVisit(key in visible)).also { entry ->
+        val read = reads[key] ?: Read(CatalogVisit(key in visible,forceNext.remove(key),visible[key]?:0)).also { entry ->
             reads[key] = entry
             entry.job = scope.launch(entry.visit, start = CoroutineStart.LAZY) {
                 try {
@@ -61,13 +65,15 @@ internal class CatalogReads(private val scope: CoroutineScope) {
         keys.forEach { reads.remove(it)?.job?.cancel() }
     }
 
+    fun refresh(keys:Set<String>){invalidate(keys);forceNext.addAll(keys)}
+
     fun cancelActive(): List<Job> {
         val active = reads.filterValues { !it.result.value.done }
         invalidate(active.keys)
         return active.values.map { it.job }
     }
 
-    fun clear() = invalidate(reads.keys.toSet())
+    fun clear(){forceNext.clear();invalidate(reads.keys.toSet())}
 
     fun trimTo(count: Int) {
         reads.entries.filter { it.value.result.value.done && it.key !in visible }

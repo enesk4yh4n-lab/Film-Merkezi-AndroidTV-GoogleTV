@@ -6,6 +6,16 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class SourcePoolTest {
+    @Test fun labelledTurkishDubWinsOverAFasterSubtitledSource()=runBlocking{
+        val dubbed=option("dub").copy(label="Türkçe Dublaj")
+        val subtitled=option("sub").copy(label="Türkçe Altyazılı")
+        val state=MutableStateFlow(SourcePool(listOf(subtitled,dubbed),false))
+        val rank:(SourceOption)->Int={app.filmmerkezi.tv.PlaybackPreferencePolicy.turkishSourcePriority(it.label)}
+        val selected=FirstReadySource.await(state,priority=rank){if(it==dubbed)delay(60);resolved(it)}
+        assertEquals(dubbed,selected.first)
+        val fallback=FirstReadySource.await(state,priority=rank){if(it==dubbed)error("Unreachable");resolved(it)}
+        assertEquals(subtitled,fallback.first)
+    }
     private fun option(id:String)=SourceOption(id,ContentRef("filmcibaba","https://filmizle.ink/test/"),id,"https://hotstream.club/$id")
     private fun resolved(o:SourceOption)=ResolvedSource(o.id,o.label,"https://cdn.example/${o.id}.m3u8",StreamType.HLS)
     @Test fun firstReadyDoesNotWaitForSlowest()=runBlocking{val state=MutableStateFlow(SourcePool(listOf(option("slow"),option("fast")),false));val first=FirstReadySource.await(state){if(it.id=="slow")delay(10000)else delay(10);resolved(it)};assertEquals("fast",first.first.id)}

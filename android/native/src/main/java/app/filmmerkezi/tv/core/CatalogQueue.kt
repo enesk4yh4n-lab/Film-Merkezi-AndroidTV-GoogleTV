@@ -12,7 +12,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 
-internal class CatalogVisit(@Volatile var visible:Boolean):AbstractCoroutineContextElement(Key){
+internal class CatalogVisit(@Volatile var visible:Boolean,val refresh:Boolean=false,@Volatile var priority:Int=1):AbstractCoroutineContextElement(Key){
+    internal var lastGrant=0L
     companion object Key:CoroutineContext.Key<CatalogVisit>
 }
 
@@ -22,6 +23,9 @@ internal class CatalogQueue(private val capacity:Int=2){
     private val lock=Any()
     private val waiting=mutableListOf<Ticket>()
     private val revision=MutableStateFlow(0L)
+    private var grants=0L
+    private val order=compareBy<Ticket>{if(it.visit?.visible==true)it.visit.priority else 0}
+        .thenByDescending{it.visit?.lastGrant?:0L}
     private var active=0
     private var paused=false
     private val calls=mutableSetOf<Job>()
@@ -53,8 +57,9 @@ internal class CatalogQueue(private val capacity:Int=2){
             while(!granted){
                 context.ensureActive()
                 val seen=synchronized(lock){
-                    val next=waiting.firstOrNull{it.visit?.visible==true}?:waiting.firstOrNull()
+                    val next=waiting.maxWithOrNull(order)
                     if(!paused&&active<capacity&&next===ticket){
+                        ticket.visit?.lastGrant=++grants
                         waiting.remove(ticket);active++;granted=true;revision.value++
                     }
                     revision.value

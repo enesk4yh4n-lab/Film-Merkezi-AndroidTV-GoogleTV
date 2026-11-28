@@ -38,8 +38,18 @@ internal object ClassicUi {
         setPadding(u(c,if(goldFill)6f else 11f),0,u(c,if(goldFill)6f else 11f),0)
         setOnClickListener{action()}
     }
-    data class Shell(val root:FrameLayout,val query:EditText,val navigation:Map<TvScreen,Button>)
-    fun shell(c:Context,screen:TvScreen,query:String,siteName:String,allowed:(TvScreen)->Boolean,
+    class Shell(val root:FrameLayout,val query:EditText,val navigation:Map<TvScreen,Button>,private val indicators:Map<TvScreen,View>) {
+        fun select(screen:TvScreen,searchText:String){
+            if(query.text.toString()!=searchText)query.setText(searchText)
+            navigation.forEach{(tab,button)->
+                val active=tab==screen
+                button.isSelected=active
+                button.setTextColor(if(active)gold else 0xFFADB7C7.toInt())
+                indicators.getValue(tab).visibility=if(active)View.VISIBLE else View.INVISIBLE
+            }
+        }
+    }
+    fun shell(c:Context,siteName:String,allowed:(TvScreen)->Boolean,
         navigate:(TvScreen)->Unit,search:(String)->Unit,recent:()->Unit,sites:()->Unit,options:()->Unit,down:()->Unit):Shell {
         val root=FrameLayout(c).apply{setBackgroundColor(header)}
         fun put(v:View,x:Float,y:Float,w:Float,h:Float){root.addView(v,FrameLayout.LayoutParams(u(c,w),u(c,h)).apply{leftMargin=u(c,x);topMargin=u(c,y)})}
@@ -49,7 +59,7 @@ internal object ClassicUi {
         put(text(c,"v"+version,9f,gold),174f,22f,70f,12f)
         put(text(c,c.getString(R.string.classic_tagline),7.5f,muted).apply{letterSpacing=0.18f},78f,37f,160f,12f)
         val input=EditText(c).apply{id=R.id.tv_query;isSingleLine=true;hint=c.getString(R.string.classic_search_hint)
-            setText(query);setTextColor(ClassicUi.foreground);setHintTextColor(0xFF9DA8B9.toInt());includeFontPadding=false
+            setTextColor(ClassicUi.foreground);setHintTextColor(0xFF9DA8B9.toInt());includeFontPadding=false
             setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,13f).toFloat());setPadding(u(c,14f),0,u(c,8f),0)
             background=focus(c);imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             setOnEditorActionListener{_,action,event->if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH||event?.keyCode==KeyEvent.KEYCODE_ENTER){search(text.toString());true}else false}
@@ -67,21 +77,20 @@ internal object ClassicUi {
             Triple(TvScreen.SERIES,R.string.tv_series,R.id.tv_nav_series),Triple(TvScreen.ANIMATION,R.string.catalog_animation,R.id.tv_nav_animation),
             Triple(TvScreen.DRAMA_SHORT,R.string.catalog_drama_short,R.id.tv_nav_drama_short),Triple(TvScreen.DISCOVER,R.string.classic_discover,R.id.tv_nav_discover),
             Triple(TvScreen.LIBRARY,R.string.tv_my_list,R.id.tv_nav_library),Triple(TvScreen.HISTORY,R.string.tv_history,R.id.tv_nav_history))
-        val navigation=linkedMapOf<TvScreen,Button>();var x=36f
+        val navigation=linkedMapOf<TvScreen,Button>();val indicators=linkedMapOf<TvScreen,View>();var x=36f
         for((s,title,id)in tabs){if(!allowed(s))continue
-            val active=screen==s
             val b=button(c,c.getString(title),id,flat=true){navigate(s)}.apply{
-                isSelected=active;setTextColor(if(active)gold else 0xFFADB7C7.toInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,13.5f).toFloat())
                 setPadding(u(c,8f),0,u(c,8f),0)
                 setOnKeyListener{_,key,event->if(event.action==KeyEvent.ACTION_DOWN&&key==KeyEvent.KEYCODE_DPAD_DOWN){down();true}else false}
             }
             val width=when(s){TvScreen.HOME->86f;TvScreen.ANIMATION->132f;TvScreen.DRAMA_SHORT->100f;else->64f}
             put(b,x,54f,width,32f);navigation[s]=b
-            if(active)put(View(c).apply{setBackgroundColor(gold)},x,83f,width,1.5f)
+            val indicator=View(c).apply{setBackgroundColor(gold);visibility=View.INVISIBLE}
+            put(indicator,x,83f,width,1.5f);indicators[s]=indicator
             x+=width+11f
         }
         put(View(c).apply{setBackgroundColor(0xFF263040.toInt())},0f,87f,960f,0.5f)
-        return Shell(root,input,navigation)
+        return Shell(root,input,navigation,indicators)
     }
 }

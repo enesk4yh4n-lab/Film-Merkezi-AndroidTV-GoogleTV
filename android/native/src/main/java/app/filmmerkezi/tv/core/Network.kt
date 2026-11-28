@@ -11,6 +11,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -28,6 +29,10 @@ internal fun providerHttpFailure(code:Int, mitigation:String?):DataFailure? {
     val kind=if(code in listOf(401,403,429))FailureKind.ACCESS else FailureKind.HTTP
     return DataFailure(kind,"HTTP $code","http",code)
 }
+
+internal fun providerIoFailure(error:IOException)=DataFailure(
+    if(error is InterruptedIOException)FailureKind.TIMEOUT else FailureKind.NETWORK,
+    error.message?:"Ağ hatası","http",cause=error)
 
 /** Application-owned metadata transport. Cancellation affects only the caller's Call. */
 class ProviderNetwork(context: Context,private val originPolicy:((HttpUrl)->Unit)?=null,sharedPool:ConnectionPool?=null,private val cookies:MutableList<Cookie> = mutableListOf()) : WebTransport {
@@ -87,7 +92,7 @@ class ProviderNetwork(context: Context,private val originPolicy:((HttpUrl)->Unit
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object:Callback {
                 override fun onFailure(call:Call,e:IOException) {
-                    if(continuation.isActive) continuation.resumeWithException(DataFailure(if(e is java.io.InterruptedIOException) FailureKind.TIMEOUT else FailureKind.NETWORK,e.message?:"Ağ hatası","http",cause=e))
+                    if(continuation.isActive) continuation.resumeWithException(providerIoFailure(e))
                 }
                 override fun onResponse(call:Call,response:Response) {
                     try { response.use { r ->
@@ -102,7 +107,9 @@ class ProviderNetwork(context: Context,private val originPolicy:((HttpUrl)->Unit
                         }
                         val result=WebResponse(r.request.url.toString(),output.toString(r.body.contentType()?.charset(Charsets.UTF_8)?.name()?: "UTF-8"),r.code,r.headers.toMap())
                         if(continuation.isActive) continuation.resume(result)
-                    } } catch(e:Exception) { if(continuation.isActive) continuation.resumeWithException(e) }
+                    } } catch(e:Exception) {
+                        if(continuation.isActive) continuation.resumeWithException(if(e is IOException)providerIoFailure(e) else e)
+                    }
                 }
             })
         }

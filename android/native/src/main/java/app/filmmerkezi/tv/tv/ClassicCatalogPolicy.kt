@@ -5,8 +5,9 @@ import app.filmmerkezi.tv.core.*
 enum class ClassicSort { DEFAULT,NEWEST,RATING,TITLE }
 data class ClassicFilter(val yearFrom:Int=0,val minimumRating:Double=0.0,val language:String="",val genre:String="")
 object ClassicCatalogPolicy {
+    private val defaultFilter=ClassicFilter()
     fun apply(items:List<UnifiedItem>,filter:ClassicFilter,sort:ClassicSort):List<UnifiedItem>{
-        val filtered=items.filter{item->item.alternatives.any{c->
+        val filtered=if(filter==defaultFilter)items else items.filter{item->item.alternatives.any{c->
             (filter.yearFrom==0||c.year==filter.yearFrom)&&
                 (filter.minimumRating==0.0||(c.imdb?:0.0)>=filter.minimumRating)&&
                 (filter.language.isBlank()||TextKey.fold(c.language).contains(filter.language))&&

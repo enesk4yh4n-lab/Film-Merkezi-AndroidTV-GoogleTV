@@ -1,18 +1,25 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 
+val isolatedQa = providers.gradleProperty("qaIsolated").orNull == "true"
+val defaultAbis = listOf("armeabi-v7a", "arm64-v8a", "x86_64")
+val qaAbi = providers.gradleProperty("qaAbi").orNull
+require(qaAbi == null || isolatedQa && qaAbi in defaultAbis + "x86") {
+    "qaAbi requires qaIsolated=true and must name a supported ABI"
+}
+
 android {
     namespace = "app.filmmerkezi.tv"
     compileSdk = 37
     defaultConfig {
-        applicationId = if(providers.gradleProperty("qaIsolated").orNull=="true") "app.filmmerkezi.tv.qa" else "app.filmmerkezi.tv"
+        applicationId = if(isolatedQa) "app.filmmerkezi.tv.qa" else "app.filmmerkezi.tv"
         minSdk = 23
         targetSdk = 36
-        versionCode = if(providers.gradleProperty("migrationBuild").orNull=="true")35 else 42
+        versionCode = if(providers.gradleProperty("migrationBuild").orNull=="true")35 else 43
         versionName = if(providers.gradleProperty("migrationBuild").orNull=="true") "0.11.5" else providers.gradleProperty("qaLabel").orNull?.let{
             require(it.matches(Regex("[a-z][a-z0-9-]{0,39}"))){"Invalid local QA label"};"local-$it"
-        }?:"0.13.3"
+        }?:"0.13.4"
         buildConfigField("boolean","MIGRATION",(providers.gradleProperty("migrationBuild").orNull=="true").toString())
-        ndk { abiFilters += listOf("armeabi-v7a","arm64-v8a","x86_64") }
+        ndk { abiFilters += if(qaAbi == null) defaultAbis else listOf(qaAbi) }
         testInstrumentationRunner = if(providers.gradleProperty("distributionProbe").orNull=="true") "app.filmmerkezi.tv.updates.DistributionProbeRunner" else if(providers.gradleProperty("frameworkProbe").orNull=="true") "app.filmmerkezi.tv.probe.PreservationProbe" else "androidx.test.runner.AndroidJUnitRunner"
     }
     sourceSets.getByName("main").java.srcDir("../shared/src")
@@ -86,6 +93,7 @@ dependencies {
     implementation("androidx.leanback:leanback:1.2.0")
     implementation("com.github.bumptech.glide:glide:4.16.0")
     implementation("com.github.bumptech.glide:okhttp3-integration:4.16.0")
+    implementation("org.aomedia.avif.android:avif:1.3.0.841110fd")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
     androidTestImplementation("androidx.test:runner:1.7.0")

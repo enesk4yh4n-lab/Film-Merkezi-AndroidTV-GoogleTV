@@ -213,12 +213,17 @@ internal class PlaybackSession(
     }
     private fun trackFormat(group:Tracks.Group,index:Int):Format {
         val format=group.getTrackFormat(index)
-        if(group.type!=C.TRACK_TYPE_AUDIO)return format
-        val audio=sources.getOrNull(recovery.index)?.optJSONArray("audioStreams")?:return format
-        val at=player?.currentTracks?.groups.orEmpty().filter{it.type==C.TRACK_TYPE_AUDIO}.indexOfFirst{it.mediaTrackGroup==group.mediaTrackGroup}
-        val metadata=audio.optJSONObject(at)?:return format
-        return format.buildUpon().apply{metadata.optString("language").takeIf{it.isNotBlank()}?.let(::setLanguage)
-            metadata.optString("label").takeIf{it.isNotBlank()}?.let(::setLabel)}.build()
+        if(group.type!=C.TRACK_TYPE_AUDIO&&group.type!=C.TRACK_TYPE_TEXT)return format
+        val metadata=if(group.type==C.TRACK_TYPE_AUDIO){
+            val audio=sources.getOrNull(recovery.index)?.optJSONArray("audioStreams")
+            val at=player?.currentTracks?.groups.orEmpty().filter{it.type==C.TRACK_TYPE_AUDIO}.indexOfFirst{it.mediaTrackGroup==group.mediaTrackGroup}
+            audio?.optJSONObject(at)
+        }else null
+        val name=metadata?.optString("label")?.takeIf{it.isNotBlank()}?:format.label
+        val language=metadata?.optString("language")?.takeIf{it.isNotBlank()}?:format.language
+        val mapped=PlaybackPreferencePolicy.trackLanguage(language,name)
+        val selected=if(mapped=="tr"&&PlaybackPreferencePolicy.normalizedLanguage(language) in setOf("","und"))mapped else language
+        return if(selected==format.language&&name==format.label)format else format.buildUpon().setLanguage(selected).setLabel(name).build()
     }
     fun trackChoices(type:Int):List<TrackChoice>{
         mainThread()

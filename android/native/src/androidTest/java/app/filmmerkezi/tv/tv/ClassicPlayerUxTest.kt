@@ -66,20 +66,41 @@ class ClassicPlayerUxTest {
         ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);waitFor{activity.classicOverlayForTest()==null};main{assertTrue(activity.findViewById<View>(R.id.fm_detail_sites).hasFocus())}
     }
     @Test fun entryExitDecisionsAndDiscardAfterAutosave(){
-        movie();click(R.id.tv_play_action);capture("start-new")
+        movie()
+        lateinit var retainedHeader:View
+        main{retainedHeader=activity.findViewById(R.id.tv_query)}
+        click(R.id.tv_play_action);capture("start-new")
         main{assertEquals(0,fake.resolves);assertEquals("restart",activity.classicOverlayForTest()?.focusedKey())};key("exit")
         waitFor{!activity.snapshotForUiTest().optBoolean("entry")};main{assertEquals(0,fake.resolves)}
         runBlocking{fake.update(fake.movie,position=25000,duration=600000)}
         click(R.id.tv_play_action);waitFor{activity.classicOverlayForTest()?.focusedKey()=="continue"};capture("start-resume");key("continue")
         waitFor(35000){activity.snapshotForUiTest().optBoolean("firstFrame")&&activity.snapshotForUiTest().optLong("positionMs")>=19000}
+        main{assertFalse(retainedHeader.isShown)}
         click(R.id.fm_player_exit);waitFor{activity.snapshotForUiTest().optBoolean("exit")};capture("exit")
         val paused=snap().getLong("positionMs");SystemClock.sleep(500);assertTrue(kotlin.math.abs(snap().getLong("positionMs")-paused)<200)
         ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);waitFor{!activity.snapshotForUiTest().optBoolean("exit")&&activity.snapshotForUiTest().optBoolean("isPlaying")}
         click(R.id.fm_player_exit);key("restart");waitFor{activity.snapshotForUiTest().optLong("positionMs")<3000&&activity.snapshotForUiTest().optBoolean("isPlaying")}
         main{activity.saveForTest()};SystemClock.sleep(250)
-        click(R.id.fm_player_exit);key("discard");waitFor{activity.findViewById<View>(R.id.tv_play_action)?.isShown==true&&!activity.snapshotForUiTest().optBoolean("exit")}
+        click(R.id.fm_player_exit)
+        val exitKeys=listOf("continue","restart","save","discard")
+        waitFor{activity.classicOverlayForTest()?.focusedKey()==exitKeys.first()}
+        for(next in exitKeys.drop(1)){
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitFor{activity.classicOverlayForTest()?.focusedKey()==next}
+        }
+        ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        waitFor{activity.findViewById<View>(R.id.tv_play_action)?.let{it.isShown&&it.hasFocus()}==true&&!activity.snapshotForUiTest().optBoolean("exit")}
+        main{
+            assertEquals("DETAIL",activity.snapshotForUiTest().getString("screen"))
+            assertFalse(activity.playbackSessionForTest().active)
+            assertSame(retainedHeader,activity.findViewById<View>(R.id.tv_query))
+            assertTrue(retainedHeader.isShown)
+        }
         assertEquals(25000L,runBlocking{fake.records().single().positionMs})
-        startPlayback();click(R.id.fm_player_exit);key("continue");waitFor{activity.snapshotForUiTest().optBoolean("isPlaying")}
+        ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        waitFor{activity.snapshotForUiTest().getString("screen")=="MOVIES"&&retainedHeader.isShown}
+        main{assertFalse(activity.snapshotForUiTest().optBoolean("uiDialog"))}
+        movie();startPlayback();click(R.id.fm_player_exit);key("continue");waitFor{activity.snapshotForUiTest().optBoolean("isPlaying")}
         fake.failFinish=true;click(R.id.fm_player_exit);key("save")
         waitFor{activity.classicOverlayForTest()?.focusedKey()=="continue"&&activity.snapshotForUiTest().optBoolean("exit")}
         main{assertFalse(activity.snapshotForUiTest().optBoolean("isPlaying"))};key("save")
