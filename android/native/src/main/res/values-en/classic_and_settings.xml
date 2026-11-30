@@ -1,4 +1,5 @@
 <resources>
+    <string name="tv_browser_not_available">No browser can open this link. Install a browser such as Chrome.</string>
     <string name="tv_embedded_preparing">Preparing stream…</string>
     <string name="tv_embedded_failed">The stream address could not be loaded.</string>
     <string name="tv_embedded_browser">Open in browser</string>
