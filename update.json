@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packageName": "app.filmmerkezi.tv",
-  "versionCode": 45,
-  "versionName": "0.13.6",
+  "versionCode": 46,
+  "versionName": "0.13.7",
   "minSdk": 23,
-  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.6/Film-Merkezi-Android-TV-0.13.6.apk",
-  "size": 7584314,
-  "sha256": "325394087a211edf48406c3967d28264200bbd435b3caa2fe944798df0f88ac1",
+  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.7/Film-Merkezi-Android-TV-0.13.7.apk",
+  "size": 7588410,
+  "sha256": "ed431e5389f459014251591a7958e29448614dc7bbb3e0030a6dbb409b5b5c61",
   "certificateSha256": "73753d46c206a8f651067541b12f5e038a5d207cca4bee21f8f984a27ed197ed",
-  "notes": "- Güncelleme Merkezi uygulama güncellemelerini ve eklentileri tek ekranda gösteriyor. Kontrol sırasında kumanda odağı düğmede kalıyor.\n- APK indirme yarıda kalırsa kaldığı yerden devam edebiliyor. İndirilen APK daha sonra kurulabiliyor.\n- Eklenti kurulumu ve güncellemesi tamamlanınca uygulamayı yeniden başlatma seçeneği gösteriliyor.\n- P021/R021 eklentileri destekleniyor. Kurmak için önce bu uygulama güncellemesini yükleyin."
+  "notes": "- P021’de farklı yayın sunucularını kullanan film ve bölümlerin uygulama içinde açılması düzeltildi.\n- P021’in yayın sunucusu ayarları artık eklentiyle güncellenebiliyor.\n\nÖnce Film Merkezi 0.13.7’yi, ardından Güncelleme Merkezi’nden P021 güncellemesini yükleyin."
 }
