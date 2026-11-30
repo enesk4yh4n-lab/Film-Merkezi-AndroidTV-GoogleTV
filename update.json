@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packageName": "app.filmmerkezi.tv",
-  "versionCode": 44,
-  "versionName": "0.13.5",
+  "versionCode": 45,
+  "versionName": "0.13.6",
   "minSdk": 23,
-  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.5/Film-Merkezi-Android-TV-0.13.5.apk",
-  "size": 7567930,
-  "sha256": "6e08c730495f20cad190776353ca11318f62edeba76f9d8113b88222917974ef",
+  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.6/Film-Merkezi-Android-TV-0.13.6.apk",
+  "size": 7584314,
+  "sha256": "325394087a211edf48406c3967d28264200bbd435b3caa2fe944798df0f88ac1",
   "certificateSha256": "73753d46c206a8f651067541b12f5e038a5d207cca4bee21f8f984a27ed197ed",
-  "notes": "- 32 bit x86 Android TV emülatörlerinde APK kurulum hatası düzeltildi.\n- Dört işlemci mimarisi tek pakette destekleniyor. Afiş kütüphaneleri sıkıştırıldığı için APK daha küçük."
+  "notes": "- Güncelleme Merkezi uygulama güncellemelerini ve eklentileri tek ekranda gösteriyor. Kontrol sırasında kumanda odağı düğmede kalıyor.\n- APK indirme yarıda kalırsa kaldığı yerden devam edebiliyor. İndirilen APK daha sonra kurulabiliyor.\n- Eklenti kurulumu ve güncellemesi tamamlanınca uygulamayı yeniden başlatma seçeneği gösteriliyor.\n- P021/R021 eklentileri destekleniyor. Kurmak için önce bu uygulama güncellemesini yükleyin."
 }
