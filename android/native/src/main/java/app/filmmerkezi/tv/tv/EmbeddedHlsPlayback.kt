@@ -12,34 +12,36 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import app.filmmerkezi.tv.R
+import app.filmmerkezi.tv.core.EmbeddedPlaybackPolicy
 import app.filmmerkezi.tv.core.ResolvedSource
 import app.filmmerkezi.tv.core.SourceOption
 import app.filmmerkezi.tv.core.StreamType
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
-internal object DrakkarPlayback {
-    private const val EMBED = "japierdolevid.com"
-    private const val MEDIA = "cdn1.blueflix.top"
+internal object EmbeddedHlsPlayback {
     private val embedPath = Regex("/v/[A-Za-z0-9_-]+")
-    private val masterPath = Regex("/hls/videos/[0-9]+/master\\.m3u8")
     private val playerComponent = Regex("(?:jwplayer\\.core(?:\\.[a-z0-9-]+)*|provider\\.(?:html5|hlsjs)|polyfills\\.[a-z0-9-]+)\\.js")
 
-    fun accepts(siteId: String, address: Uri): Boolean =
-        siteId == "p021" && trusted(address, EMBED) && embedPath.matches(address.encodedPath.orEmpty()) &&
+    fun accepts(origin: String, address: Uri): Boolean =
+        trusted(address, authority(origin)) && embedPath.matches(address.encodedPath.orEmpty()) &&
             address.encodedQuery == null && address.encodedFragment == null
 
-    internal fun master(address: Uri): Boolean =
-        trusted(address, MEDIA) && masterPath.matches(address.encodedPath.orEmpty()) &&
-            !address.getQueryParameter("t").isNullOrBlank() && address.encodedFragment == null
+    internal fun master(policy: EmbeddedPlaybackPolicy, address: Uri): Boolean =
+        allowsMedia(policy, address) && policy.isMasterPath(address.encodedPath) &&
+            policy.playlistQuery?.let { !address.getQueryParameter(it).isNullOrBlank() } != false
 
     private fun trusted(uri: Uri, host: String) = uri.scheme == "https" && uri.encodedAuthority == host
+    private fun authority(origin: String) = origin.removePrefix("https://")
+    private fun allowsMedia(policy: EmbeddedPlaybackPolicy, uri: Uri) =
+        uri.encodedFragment == null && policy.allowsMedia(uri.scheme, uri.encodedAuthority, uri.encodedPath)
 
-    private fun permits(uri: Uri, page: Uri): Boolean = when {
-        trusted(uri, EMBED) -> uri == page || uri.encodedPath == page.encodedPath + "/stream" ||
+    private fun permits(policy: EmbeddedPlaybackPolicy, uri: Uri, page: Uri): Boolean = when {
+        allowsMedia(policy, uri) -> true
+        trusted(uri, authority(policy.origin)) -> uri == page || uri.encodedPath == page.encodedPath + "/stream" ||
             uri.path.orEmpty().startsWith("/assets/")
-        trusted(uri, MEDIA) -> uri.path.orEmpty().startsWith("/hls/videos/")
         trusted(uri, "code.jquery.com") -> uri.encodedPath == "/jquery-3.7.1.min.js"
         trusted(uri, "cdnjs.cloudflare.com") -> uri.encodedPath == "/ajax/libs/crypto-js/4.2.0/crypto-js.min.js"
         trusted(uri, "ssl.p.jwpcdn.com") -> playerComponent.matches(uri.lastPathSegment.orEmpty())
@@ -47,9 +49,10 @@ internal object DrakkarPlayback {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    suspend fun resolve(host: FrameLayout, option: SourceOption): ResolvedSource? {
+    suspend fun resolve(host: FrameLayout, option: SourceOption, policy: EmbeddedPlaybackPolicy): ResolvedSource? {
         val page = Uri.parse(option.url)
-        require(accepts(option.content.siteId, page))
+        require(accepts(policy.origin, page))
+        val play = playScript(policy.origin, page.encodedPath.orEmpty())
         val found = CompletableDeferred<Uri?>()
         val context = host.context
         val view = WebView(context)
@@ -64,7 +67,7 @@ internal object DrakkarPlayback {
         val poll = object : Runnable {
             override fun run() {
                 if (!found.isCompleted) {
-                    view.evaluateJavascript(PLAY, null)
+                    view.evaluateJavascript(play, null)
                     view.postDelayed(this, 500)
                 }
             }
@@ -100,10 +103,10 @@ internal object DrakkarPlayback {
 
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val address = request.url
-                    if (!permits(address, page)) {
+                    if (!(if (request.isForMainFrame) address == page else permits(policy, address, page))) {
                         return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(byteArrayOf()))
                     }
-                    if (!request.isForMainFrame && request.method == "GET" && master(address)) found.complete(address)
+                    if (!request.isForMainFrame && request.method == "GET" && master(policy, address)) found.complete(address)
                     return null
                 }
             }
@@ -126,13 +129,14 @@ internal object DrakkarPlayback {
         }
     }
 
-    private const val PLAY = """
+    private fun playScript(origin: String, path: String) = """
         (function () {
-            if (location.origin !== 'https://japierdolevid.com' || window.__fmPlayStarted) return;
+            if (location.origin !== ${JSONObject.quote(origin)} || location.pathname !== ${JSONObject.quote(path)} ||
+                window.__fmPlayStarted) return;
             var button = document.querySelector('.jw-display-icon-display .jw-icon, .jw-display-icon-container .jw-icon-display');
             if (!button || !button.getClientRects().length || getComputedStyle(button).visibility !== 'visible') return;
             window.__fmPlayStarted = true;
             button.click();
         })()
-    """
+    """.trimIndent()
 }

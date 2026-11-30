@@ -20,10 +20,31 @@ function validateManifest(meta){
  assert(Number.isInteger(meta.minAppVersionCode)&&meta.minAppVersionCode>0&&Number.isInteger(meta.minSdk)&&meta.minSdk>=23,'Invalid application compatibility');
  assert(/^app\.filmmerkezi\.addon\.[A-Za-z0-9_.$]+$/.test(meta.entryClass),'Invalid entry class');
  assert((meta.type==='site')===!!meta.site,'Site metadata is required only for site packages');
- if(meta.site){const u=new URL(meta.site.base);assert(id(meta.site.id)&&typeof meta.site.name==='string'&&u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&u.pathname==='/'&&!u.search&&!u.hash,'Invalid site metadata');if(Object.hasOwn(meta.site,'catalogSections'))validateCatalogSections(meta.site.catalogSections);}
+ if(meta.site){
+  const u=new URL(meta.site.base);assert(id(meta.site.id)&&typeof meta.site.name==='string'&&u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&u.pathname==='/'&&!u.search&&!u.hash,'Invalid site metadata');
+  if(Object.hasOwn(meta.site,'catalogSections'))validateCatalogSections(meta.site.catalogSections);
+  if(Object.hasOwn(meta.site,'embeddedPlayback'))validateEmbeddedPlayback(meta.site);
+ }
  assert(Array.isArray(meta.origins)&&meta.origins.length>0&&meta.origins.length<=256&&meta.origins.every(s=>/^https:\/\/(?:\*\.)?[a-z0-9][a-z0-9.{}-]+$/.test(s)),'Invalid closed network origins');
  assert(Array.isArray(meta.dependencies)&&meta.dependencies.length<=16,'Invalid dependencies');
  const seen=new Set();for(const d of meta.dependencies){const k=d.publisher+'/'+d.id;assert(/^[a-f0-9]{64}$/.test(d.publisher)&&id(d.id)&&version(d.minVersion)&&version(d.maxVersion)&&compare(d.minVersion,d.maxVersion)<0&&!seen.has(k),'Invalid dependency range');seen.add(k);}
+}
+function validateEmbeddedPlayback(site){
+ function origin(value,wildcard){
+  if(typeof value!=='string'||!value.startsWith('https://'))return false;
+  const authority=value.slice('https://'.length);
+  const host=wildcard&&authority.startsWith('*.')?authority.slice(2):authority;
+  return host.length<=253&&host.includes('.')&&host.split('.').every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)&&!/\s/.test(label))
+   &&/[a-z]/.test(host.split('.').at(-1))&&!/\.(local|localhost)$/.test(host);
+ }
+ const value=site.embeddedPlayback;
+ assert(origin(site.browserPlaybackOrigin,false),'Invalid embedded playback origin');
+ assert(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).every(key=>['profile','mediaOrigins','mediaPathPrefix','playlistQuery'].includes(key)),'Invalid embedded playback policy');
+ assert(value.profile==='jwplayer-hls-v1','Invalid embedded playback profile');
+ const media=value.mediaOrigins;
+ assert(Array.isArray(media)&&media.length>=1&&media.length<=8&&new Set(media).size===media.length&&media.every(x=>origin(x,true)),'Invalid embedded playback media origins');
+ assert(typeof value.mediaPathPrefix==='string'&&value.mediaPathPrefix.length<=128&&/^\/(?:[A-Za-z0-9_-]+\/)+$/.test(value.mediaPathPrefix)&&!/\s/.test(value.mediaPathPrefix),'Invalid embedded playback media path');
+ if(Object.hasOwn(value,'playlistQuery'))assert(typeof value.playlistQuery==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(value.playlistQuery)&&!/\s/.test(value.playlistQuery),'Invalid embedded playback query');
 }
 function validateCatalogSections(sections){
  const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);

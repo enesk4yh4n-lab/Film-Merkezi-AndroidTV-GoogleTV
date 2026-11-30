@@ -29,7 +29,7 @@ object PackageSets {
         val active=activeModules(state,modules)
         val metadata=active.mapNotNull{m->m.site?.let{
             val browserOrigin=it.optString("browserPlaybackOrigin").takeIf(String::isNotEmpty)?.trimEnd('/')
-            it.getString("id") to CatalogPluginMetadata(m.id+"@"+m.version+":"+m.hash,CatalogSection.fromManifest(it),m.id,browserOrigin)
+            it.getString("id") to CatalogPluginMetadata(m.id+"@"+m.version+":"+m.hash,CatalogSection.fromManifest(it),m.id,browserOrigin,m.embeddedPlayback)
         }}.toMap()
         Sites.installed(orderedSites(active),metadata)
     }

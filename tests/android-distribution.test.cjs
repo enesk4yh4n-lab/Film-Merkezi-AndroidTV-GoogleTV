@@ -18,6 +18,21 @@ test('site category declarations accept bounded same-origin paths',()=>{
  assert.throws(()=>validate({ANIMATION:[{path:'/shows/'},{path:'/shows'}]}),/Duplicate/);
  assert.throws(()=>validate({MOVIES:[{path:'/movies/'}]}),/catalog/);
 });
+test('embedded playback manifest is optional and accepts only known profile and bounded HTTPS rules',()=>{
+ const site={id:'example-site',name:'Example site',base:'https://example.com',browserPlaybackOrigin:'https://player.example.com'};
+ const policy={profile:'jwplayer-hls-v1',mediaOrigins:['https://*.example.com','https://media.example.org'],mediaPathPrefix:'/hls/videos/',playlistQuery:'t'};
+ const validate=embeddedPlayback=>validateManifest({...metadata(),type:'site',site:{...site,embeddedPlayback}});
+ validateManifest({...metadata(),type:'site',site});
+ validate(policy);
+ for(const patch of [
+  {profile:'custom-js'},{script:'alert(1)'},{mediaOrigins:[]},{mediaOrigins:['https://*']},
+  {mediaOrigins:['https://*.example.com:443']},{mediaOrigins:['https://user@media.example.com']},
+  {mediaOrigins:['https://127.0.0.1']},{mediaOrigins:['https://media.localhost']},
+  {mediaOrigins:['http://*.example.com']},{mediaOrigins:['https://*.example.com','https://*.example.com']},
+  {mediaPathPrefix:'/hls/../'},{mediaPathPrefix:'/hls/%2e%2e/'},{playlistQuery:'t&x'}
+ ])assert.throws(()=>validate({...policy,...patch}),/embedded playback/);
+ assert.throws(()=>validateManifest({...metadata(),type:'site',site:{...site,browserPlaybackOrigin:'https://*.example.com',embeddedPlayback:policy}}),/origin/);
+});
 test('DEX archive budget and paths are checked before signing',()=>{
  const valid=fs.readFileSync(jar);validateJar(valid);
  assert.throws(()=>validateJar(Buffer.alloc(4194305)));assert.throws(()=>validateJar(Buffer.from('not-a-dex')));

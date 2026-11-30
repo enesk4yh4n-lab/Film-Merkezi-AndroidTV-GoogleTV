@@ -14,10 +14,10 @@ android {
         applicationId = if(isolatedQa) "app.filmmerkezi.tv.qa" else "app.filmmerkezi.tv"
         minSdk = 23
         targetSdk = 36
-        versionCode = if(providers.gradleProperty("migrationBuild").orNull=="true")35 else 45
+        versionCode = if(providers.gradleProperty("migrationBuild").orNull=="true")35 else 46
         versionName = if(providers.gradleProperty("migrationBuild").orNull=="true") "0.11.5" else providers.gradleProperty("qaLabel").orNull?.let{
             require(it.matches(Regex("[a-z][a-z0-9-]{0,39}"))){"Invalid local QA label"};"local-$it"
-        }?:"0.13.6"
+        }?:"0.13.7"
         buildConfigField("boolean","MIGRATION",(providers.gradleProperty("migrationBuild").orNull=="true").toString())
         ndk { abiFilters += if(qaAbi == null) defaultAbis else listOf(qaAbi) }
         testInstrumentationRunner = if(providers.gradleProperty("distributionProbe").orNull=="true") "app.filmmerkezi.tv.updates.DistributionProbeRunner" else if(providers.gradleProperty("frameworkProbe").orNull=="true") "app.filmmerkezi.tv.probe.PreservationProbe" else "androidx.test.runner.AndroidJUnitRunner"

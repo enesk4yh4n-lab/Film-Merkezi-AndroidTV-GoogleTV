@@ -1386,7 +1386,9 @@ class TvActivity:FragmentActivity() {
             val browserOption=browserSource(detail)
             if(revision!=entryRevision||!foreground)return@launch
             val address=browserOption?.let{Uri.parse(it.url)}
-            val embedded=browserOption?.takeIf{address!=null&&DrakkarPlayback.accepts(it.content.siteId,address)}
+            val embedded=browserOption?.takeIf{option->
+                address!=null&&Sites.embeddedPlayback(option.content.siteId)?.let{EmbeddedHlsPlayback.accepts(it.origin,address)}==true
+            }
             if(address!=null&&embedded==null){openBrowser(address);return@launch}
             withContext(NonCancellable){opened=data.beginPlayback(detail.card)}
             currentCoroutineContext().ensureActive()
@@ -1428,11 +1430,7 @@ class TvActivity:FragmentActivity() {
         if(!settings.value.sourceAllowed(ref.siteId)||Sites.browserPlaybackOrigin(ref.siteId)!=origin)return null
         val own=options.filter{it.content==ref}
         if(own.any{it.state==OptionState.AVAILABLE})return null
-        return own.firstOrNull{option->
-            val uri=Uri.parse(option.url)
-            option.state==OptionState.UNSUPPORTED&&uri.scheme=="https"&&uri.encodedAuthority==Uri.parse(origin).encodedAuthority&&
-                uri.encodedPath?.matches(Regex("/v/[A-Za-z0-9_-]+"))==true&&uri.encodedQuery==null&&uri.encodedFragment==null
-        }
+        return own.firstOrNull{it.state==OptionState.UNSUPPORTED&&EmbeddedHlsPlayback.accepts(origin,Uri.parse(it.url))}
     }
     private fun openBrowser(address:Uri){
         try {
@@ -1456,10 +1454,12 @@ class TvActivity:FragmentActivity() {
         val revision=sourceRevision
         sourceStartJob=scope.launch{
             try{
-                val resolved=if(settings.value.sourceAllowed(option.content.siteId))
-                    DrakkarPlayback.resolve(host,option.scoped()) else null
+                val site=option.content.siteId
+                val policy=Sites.embeddedPlayback(site)
+                val resolved=if(policy!=null&&settings.value.sourceAllowed(site)&&EmbeddedHlsPlayback.accepts(policy.origin,Uri.parse(option.url)))
+                    EmbeddedHlsPlayback.resolve(host,option.scoped(),policy) else null
                 if(revision!=sourceRevision||!foreground)return@launch
-                if(resolved==null||!settings.value.sourceAllowed(option.content.siteId)){
+                if(resolved==null||!settings.value.sourceAllowed(site)||Sites.embeddedPlayback(site)!=policy){
                     embeddedFailure(card,option,position);return@launch
                 }
                 val ready=option.copy(state=OptionState.AVAILABLE,reason="").scoped()

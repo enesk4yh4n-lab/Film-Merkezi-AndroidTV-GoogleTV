@@ -49,7 +49,26 @@ Her çağrı `site` metadata nesnesini içerir. Alanların tam dönüşümü [Pl
 | trim | site | `{}` |
 | resolve (resolver paketi) | site, option | oynatılabilir kaynak |
 
-Site paketi, manifestteki isteğe bağlı `site.browserPlaybackOrigin` alanıyla gömülü kaynaklarının HTTPS alan adını bildirebilir. Kullanıcı İzle dediğinde, doğrudan oynatılabilir yerel kaynak bulunmayan seçili içeriğin `/v/<kimlik>` biçimindeki gömülü kaynağı doğrulanmış alan adıyla eşleşirse sistem tarayıcısında açılabilir. P021’in desteklenen Drakkar kaynağında çekirdek sistem WebView’iyle yayın adresini alır ve WebView’i kapatarak ExoPlayer’ı başlatır. Adres alınamazsa kullanıcı yeniden deneyebilir veya tarayıcıda açabilir. Bu davranış için ilgili APK özelliği gerekir; paketlere genel amaçlı WebView API’si verilmez.
+Site paketi `site.browserPlaybackOrigin` alanıyla gömülü oynatıcının tam HTTPS adresini bildirebilir. Kullanıcı İzle dediğinde, doğrudan oynatılabilir yerel kaynak bulunmayan seçili içeriğin `/v/<kimlik>` biçimindeki gömülü kaynağı bildirilen adresle eşleşirse sistem tarayıcısında açılabilir. Eski bildirimler bu davranışı korur.
+
+Uygulama içinde aynı kaynağı kullanmak için site paketi aşağıdaki isteğe bağlı bildirimi ekleyebilir:
+
+```json
+{
+  "browserPlaybackOrigin": "https://player.example.com",
+  "embeddedPlayback": {
+    "profile": "jwplayer-hls-v1",
+    "mediaOrigins": ["https://*.media.example.com", "https://streams.example.net"],
+    "mediaPathPrefix": "/hls/videos/",
+    "playlistQuery": "t"
+  }
+}
+```
+
+- Çekirdek kuralları imzası doğrulanmış etkin site paketinden alır. Oynatıcı adresi tek bir HTTPS alan adı olmalıdır. `mediaOrigins` en çok sekiz farklı HTTPS alan adı veya alt alan adı kalıbı içerir. `*.media.example.com` alt alan adlarını kapsar; `media.example.com` için ayrıca tam adres bildirilir. Public suffix, IP, kullanıcı bilgisi, port veya URL yolu alan adı olarak kabul edilmez.
+- `mediaPathPrefix` köke göre bir dizindir. Bu profil `<dizin>/<yayın-kimliği>/master.m3u8` biçimindeki ana listeyi kabul eder. `playlistQuery` isteğe bağlıdır. Bildirilirse listedeki aynı adlı parametre dolu olmalıdır.
+- `jwplayer-hls-v1` kodu, kaynak sınırları ve WebView yaşam döngüsü çekirdeğe aittir. Eklenti kendi JavaScript kodunu veya çalıştırılacak seçiciyi veremez. Çekirdek seçili öğenin gömülü sayfasından HLS adresini alır, WebView’i kapatır ve ExoPlayer’ı başlatır. Başarısız olursa yeniden deneme ve sistem tarayıcısı seçenekleri korunur.
+- Profili kullanacak yeni paket için ilk destekleyen resmî APK’nın `minAppVersionCode` değeri yayın öncesi yazılır. Aynı profilde sunucu değişikliği sonraki imzalı site paketiyle taşınabilir. Bu alanı kullanmayan paketler için yeni sürüm gerekmez.
 
 Başlangıç denetiminde `describe` ağ isteği yapmadan SDK bilgisini döndürür. Çözümleyici paketlerinde çekirdek bu denetim için başka bir kurulu sitenin veya geçici bir örneğin `site` nesnesini verebilir. Çözümleyici site ve içerik kimliğini `resolve` sırasında doğrular.
 

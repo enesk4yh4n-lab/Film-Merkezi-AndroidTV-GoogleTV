@@ -45,7 +45,9 @@ object UpdateProtocol {
         return Index(id(o.getString("id")),text(o.getString("name")),key,positive(o,"revision"),entries)
     }
     data class Dependency(val publisher:String,val id:String,val min:String,val max:String){fun accepts(v:String)=compare(v,min)>=0&&compare(v,max)<0}
-    data class Module(val id:String,val version:String,val type:String,val name:String,val minApp:Int,val minSdk:Int,val entry:String,val site:JSONObject?,val dependencies:List<Dependency>,val origins:List<String>,val artifact:String,val hash:String,val size:Int)
+    data class Module(val id:String,val version:String,val type:String,val name:String,val minApp:Int,val minSdk:Int,val entry:String,val site:JSONObject?,val dependencies:List<Dependency>,val origins:List<String>,val artifact:String,val hash:String,val size:Int) {
+        internal val embeddedPlayback = site?.let(app.filmmerkezi.tv.core.EmbeddedPlaybackPolicy::fromManifest)
+    }
     fun module(bytes:ByteArray):Module {
         val o=json(bytes,65536);require(o.getInt("schemaVersion")==1&&o.getString("platform")==PLATFORM&&o.getString("runtime")==RUNTIME)
         require(o.getInt("sdkMin")<=SDK&&o.getInt("sdkMax")>SDK){"Eklenti için daha yeni bir uygulama gerekiyor"}
