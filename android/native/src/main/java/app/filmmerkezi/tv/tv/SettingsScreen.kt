@@ -86,9 +86,10 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
         if(changed){updates?.let{it.dispose();contentHost.removeView(it.view)};updates=null}
         category=key;categoryViews.forEach{(k,b)->b.isSelected=k==key}
         regularOptions.visibility=if(key=="updates")GONE else VISIBLE
+        backButton.visibility=if(key=="updates")INVISIBLE else VISIBLE
         if(key=="updates"){
             if(updates==null){val panel=DistributionPanel(activity,scope,maintenance.playing,
-                left={categoryViews["updates"]?.requestFocus()},up={returnToOptions=true;backButton.requestFocus()})
+                left={categoryViews["updates"]?.requestFocus()})
                 updates=panel;contentHost.addView(panel.view,FrameLayout.LayoutParams(-1,-1));panel.open()}
         }else{
             if(changed&&key=="storage")scope.launch{cacheBytes=maintenance.cacheBytes();if(active&&category=="storage")draw()}

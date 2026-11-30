@@ -1,4 +1,7 @@
 <resources>
+    <string name="tv_embedded_preparing">Preparing stream…</string>
+    <string name="tv_embedded_failed">The stream address could not be loaded.</string>
+    <string name="tv_embedded_browser">Open in browser</string>
     <string name="classic_name">Film Merkezi Classic</string>
     <string name="classic_modern">Film Merkezi Modern</string>
     <string name="classic_setup_title">Choose an interface</string>

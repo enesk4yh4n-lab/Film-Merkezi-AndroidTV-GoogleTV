@@ -56,15 +56,15 @@ class ReportedNavigationTest {
                 key(f,KeyEvent.KEYCODE_DPAD_RIGHT);f.main{assertEquals(R.id.classic_sort,f.activity.currentFocus?.id)}
                 key(f,KeyEvent.KEYCODE_DPAD_UP);f.main{assertSame(f.tag("catalog:responses"),f.activity.currentFocus)}
             }
-            f.main{f.activity.settingsForTest();f.tag("settings-category:updates").requestFocus()};f.waitFor{f.activity.hasWindowFocus()&&f.activity.updateCenterForTest()?.keys()?.contains("add")==true}
+            f.main{f.activity.settingsForTest();f.tag("settings-category:updates").requestFocus()};f.waitFor{f.activity.hasWindowFocus()&&f.activity.updateCenterForTest()?.actionKeys()?.contains("repositories")==true}
             check("update_center_root_up_reaches_settings_back") {
-                key(f,KeyEvent.KEYCODE_DPAD_RIGHT);f.waitFor{f.tag("updates:add")?.hasFocus()==true};key(f,KeyEvent.KEYCODE_DPAD_UP);f.main{assertSame(f.tag("settings:back"),f.activity.currentFocus)}
-                key(f,KeyEvent.KEYCODE_DPAD_DOWN);f.waitFor{f.tag("updates:add")?.hasFocus()==true}
+                key(f,KeyEvent.KEYCODE_DPAD_RIGHT);f.waitFor{f.tag("updates:application")?.hasFocus()==true};key(f,KeyEvent.KEYCODE_DPAD_UP);f.main{assertSame(f.tag("updates:technical"),f.activity.currentFocus)}
+                key(f,KeyEvent.KEYCODE_DPAD_DOWN);f.waitFor{f.tag("updates:application")?.hasFocus()==true}
             }
             f.main{f.activity.updateCenterForTest()!!.requestKey("technical")};f.waitFor{f.tag("updates:technical")?.hasFocus()==true};key(f,KeyEvent.KEYCODE_DPAD_CENTER);f.waitFor{f.tag("updates:diagnostics")!=null}
             check("nested_update_back_reaches_outer_back_and_returns") {
                 f.main{f.activity.updateCenterForTest()!!.focusFirst()};key(f,KeyEvent.KEYCODE_DPAD_UP);f.waitFor{f.tag("updates:back")?.hasFocus()==true}
-                key(f,KeyEvent.KEYCODE_DPAD_UP);f.main{assertSame(f.tag("settings:back"),f.activity.currentFocus)}
+                key(f,KeyEvent.KEYCODE_DPAD_UP);f.main{assertSame(f.tag("updates:technical"),f.activity.currentFocus)}
                 key(f,KeyEvent.KEYCODE_DPAD_DOWN);f.waitFor{f.tag("updates:back")?.hasFocus()==true}
             }
         }finally{File(f.context.getExternalFilesDir(null),"reported-navigation.json").writeText(results.toString(2));f.close()}

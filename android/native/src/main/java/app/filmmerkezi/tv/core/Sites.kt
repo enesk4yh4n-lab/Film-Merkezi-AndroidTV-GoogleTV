@@ -34,7 +34,7 @@ data class SiteSpec(
     }
 }
 
-internal data class CatalogPluginMetadata(val revision:String,val sections:Map<CatalogSection,List<SectionRoute>>?,val packageId:String?=null)
+internal data class CatalogPluginMetadata(val revision:String,val sections:Map<CatalogSection,List<SectionRoute>>?,val packageId:String?=null,val browserPlaybackOrigin:String?=null)
 
 object Sites {
     /** Optional historical fixture/migration source set. The normal APK has no site inventory. */
@@ -64,6 +64,8 @@ object Sites {
     internal fun declaredSections(id:String)=configuration.catalog[id]?.sections
     internal fun catalogPackageId(id:String)=configuration.catalog[id]?.packageId?:id
     internal fun catalogRevision(id:String)=configuration.catalog[id]?.revision.orEmpty()
+    internal fun browserPlaybackOrigin(siteId:String):String? =
+        configuration.catalog[siteId]?.browserPlaybackOrigin?.takeIf { isInstalled(siteId) }
     fun current(site:SiteSpec)=SiteAddresses.apply(site,configuration.addresses[site.id])
     fun default(id:String)=templates.singleOrNull{it.id==id}?:throw DataFailure(FailureKind.PARSE,"Bilinmeyen site: $id")
     fun get(id: String): SiteSpec = known.singleOrNull { it.id == id } ?: throw DataFailure(FailureKind.PARSE,"Bilinmeyen site: $id")

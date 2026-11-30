@@ -11,7 +11,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.DiffUtil
 import app.filmmerkezi.tv.R
 
-internal data class ClassicRow(val key:String,val title:String,val description:String="",val selected:Boolean=false,val enabled:Boolean=true,val header:Boolean=false)
+internal data class ClassicRow(val key:String,val title:String,val description:String="",val selected:Boolean=false,val enabled:Boolean=true,val header:Boolean=false,val actionLabel:String="")
 internal data class ClassicAction(val key:String,val title:String,val enabled:Boolean=true,val run:()->Unit)
 
 /** Custom native window; the underlying video surface and its player are never replaced. */

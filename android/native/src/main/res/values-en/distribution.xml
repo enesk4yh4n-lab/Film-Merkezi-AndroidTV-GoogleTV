@@ -1,4 +1,21 @@
 <resources>
+    <string name="hub_my_repositories">My repositories</string>
+    <string name="hub_manage">Manage</string>
+    <string name="hub_install_plugin">Install</string>
+    <string name="hub_plugins">Add-ons</string>
+    <string name="hub_plugin_totals">%1$d installed · %2$d available · %3$d updates</string>
+    <string name="hub_update_all_count">Update all (%1$d)</string>
+    <string name="hub_install_all_count">Install new add-ons (%1$d)</string>
+    <string name="hub_restart_title">Restart</string>
+    <string name="hub_restart_message">Add-on changes are ready. Restart Film Merkezi to activate them.</string>
+    <string name="updates_restart">Restart</string>
+    <string name="apk_download_pause_action">Pause</string>
+    <string name="apk_download_resume">Resume download</string>
+    <string name="apk_download_paused">Download paused · %1$d%%</string>
+    <plurals name="hub_repository_total">
+        <item quantity="one">%d repository</item>
+        <item quantity="other">%d repositories</item>
+    </plurals>
     <string name="updates_app_unchecked">App update check pending</string>
     <string name="updates_app_checking">Checking for app updates…</string>
     <string name="updates_app_current">The app is up to date</string>

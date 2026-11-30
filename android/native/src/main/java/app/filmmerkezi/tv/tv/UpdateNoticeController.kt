@@ -1,6 +1,7 @@
 package app.filmmerkezi.tv.tv
 
 import android.app.Activity
+import app.filmmerkezi.tv.R
 import app.filmmerkezi.tv.updates.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -10,6 +11,8 @@ internal class UpdateNoticeController(private val activity:Activity,parent:Corou
     private val lifetime=SupervisorJob(parent.coroutineContext[Job]);private val scope=CoroutineScope(parent.coroutineContext+lifetime)
     private var catalog:PluginCatalog?=null
     private var popup:UpdateNoticePopup?=null
+    private var restartDialog:ClassicDialog?=null
+    private var installReady=false
     private var lastClosed=0L
     var hasUpdates=false;private set
     init {
@@ -17,13 +20,30 @@ internal class UpdateNoticeController(private val activity:Activity,parent:Corou
             try{catalog=withContext(Dispatchers.IO){manager.catalog()};hasUpdates=status.release!=null||status.moduleUpdates>0||catalog!!.fresh.any{it.token !in manager.notices.value.ignored};badge(hasUpdates)}
             catch(e:CancellationException){throw e}catch(e:Exception){catalog=null;manager.recordIssue(e)}
         }}
-        scope.launch{while(isActive){delay(1000);if(popup?.showing!=true&&android.os.SystemClock.elapsedRealtime()-lastClosed>=15000&&canShow())catalog?.let{c->
+        scope.launch{combine(manager.pluginInstall,manager.store.revision){run,_->run}.collectLatest{run->
+            installReady=try{!run.busy&&run.failure==null&&withContext(Dispatchers.IO){
+                manager.store.restartRequired||manager.store.snapshot().has("pending")||
+                    manager.store.hasInstallJob&&PackageInstaller(manager).jobSummary().complete
+            }}catch(e:CancellationException){throw e}catch(e:Exception){manager.recordIssue(e);false}
+        }}
+        scope.launch{while(isActive){delay(1000)
+            if(canShow()&&popup?.showing!=true&&restartDialog?.isShowing!=true&&installReady&&!manager.restartPromptShown){
+                manager.restartPromptShown=true
+                restartDialog=pluginRestartDialog(activity,restart={scope.launch{
+                    try{manager.applyPreparedPlugins();DistributionRestart.run(activity)}
+                    catch(e:CancellationException){throw e}
+                    catch(e:Exception){manager.recordIssue(e);restartDialog=ClassicDialog.Builder(activity)
+                        .setMessage(R.string.updates_operation_failed).setPositiveButton(android.R.string.ok,null).show()}
+                }}).show()
+                continue
+            }
+            if(popup?.showing!=true&&restartDialog?.isShowing!=true&&android.os.SystemClock.elapsedRealtime()-lastClosed>=15000&&canShow())catalog?.let{c->
             UpdateNoticePolicy.next(c,manager.status.value,manager.notices.policyState(),System.currentTimeMillis(),manager.installedCode,android.os.Build.VERSION.SDK_INT)?.let{offer->
                 popup=UpdateNoticePopup(activity,scope,manager.notices,offer,route).also{window->window.onClosed={lastClosed=android.os.SystemClock.elapsedRealtime();if(popup===window)popup=null}}
             }
         }}}
     }
-    fun hide(){popup?.close();popup=null}
+    fun hide(){popup?.close();popup=null;restartDialog?.dismiss();restartDialog=null}
     internal fun popupForTest()=popup
     override fun close(){hide();lifetime.cancel()}
 }

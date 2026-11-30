@@ -1,7 +1,10 @@
 package app.filmmerkezi.tv.tv
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.view.*
 import android.view.inputmethod.EditorInfo
@@ -357,7 +360,7 @@ class TvActivity:FragmentActivity() {
             TvScreen.DETAIL->detail()
             TvScreen.ABOUT->about()
         }
-        if(state.screen==TvScreen.HOME||state.screen==TvScreen.SEARCH)queryView?.requestFocus()
+        if(state.screen==TvScreen.SEARCH)queryView?.requestFocus()
         else if(state.screen==TvScreen.DETAIL)firstContent?.requestFocus()
         else navigation[state.screen]?.requestFocus()
     }
@@ -1380,6 +1383,11 @@ class TvActivity:FragmentActivity() {
         entryJob=scope.launch{
             var opened:PlaybackCheckpoint?=null;var handedOff=false
             try{
+            val browserOption=browserSource(detail)
+            if(revision!=entryRevision||!foreground)return@launch
+            val address=browserOption?.let{Uri.parse(it.url)}
+            val embedded=browserOption?.takeIf{address!=null&&DrakkarPlayback.accepts(it.content.siteId,address)}
+            if(address!=null&&embedded==null){openBrowser(address);return@launch}
             withContext(NonCancellable){opened=data.beginPlayback(detail.card)}
             currentCoroutineContext().ensureActive()
             if(revision!=entryRevision||!foreground)return@launch
@@ -1390,13 +1398,16 @@ class TvActivity:FragmentActivity() {
             playerNotice?.text=if(episode!=null)getString(R.string.ux_episode_loading)else getString(R.string.player_preparing,ContentIdentity.displayTitle(detail.card))
             val canResume=cp.positionMs>=10000&&(cp.durationMs<=0||cp.positionMs<cp.durationMs*95/100)
             val resume=(cp.positionMs-settings.value.resumeRewind*1000L).coerceAtLeast(0)
-            if(restart||settings.value.entry=="RESTART"){chooseSource(detail,0);return@launch}
-            if(settings.value.entry=="RESUME"){chooseSource(detail,if(canResume)resume else 0);return@launch}
-            if(episode!=null&&(restart||!canResume)){chooseSource(detail,0);return@launch}
+            fun startAt(position:Long){
+                if(embedded==null)chooseSource(detail,position)else chooseEmbedded(detail.card,embedded,position)
+            }
+            if(restart||settings.value.entry=="RESTART"){startAt(0);return@launch}
+            if(settings.value.entry=="RESUME"){startAt(if(canResume)resume else 0);return@launch}
+            if(episode!=null&&!canResume){startAt(0);return@launch}
             val window=overlay(getString(R.string.ux_start_title),back=::cancelEntry)
             window.update(emptyList(),listOf(
-                ClassicAction("continue",if(canResume)getString(R.string.ux_continue_time,time(resume))else getString(R.string.ux_continue),canResume){window.close();chooseSource(detail,resume)},
-                ClassicAction("restart",getString(R.string.ux_restart)){window.close();chooseSource(detail,0)},
+                ClassicAction("continue",if(canResume)getString(R.string.ux_continue_time,time(resume))else getString(R.string.ux_continue),canResume){window.close();startAt(resume)},
+                ClassicAction("restart",getString(R.string.ux_restart)){window.close();startAt(0)},
                 ClassicAction("exit",getString(R.string.tv_exit)){window.close();cancelEntry()}
             ),if(canResume)getString(R.string.ux_last_position,time(cp.positionMs))else getString(R.string.ux_no_position))
             window.focus(if(canResume)"continue"else "restart")
@@ -1405,6 +1416,68 @@ class TvActivity:FragmentActivity() {
             if(!handedOff)opened?.let{cp->services.storageScope.launch{try{data.abandonPlayback(cp)}catch(_:Exception){android.util.Log.e("FilmStorage","Unused entry checkpoint")}}}
             if(revision==entryRevision){entryBusy=false;if(!handedOff){sourceEpisode=null;if(!playback.active)prioritizePlayback(false)}}
         }}
+    }
+    private suspend fun browserSource(detail:Detail):SourceOption? {
+        val ref=detail.card.ref
+        val origin=Sites.browserPlaybackOrigin(ref.siteId)?:return null
+        if(!settings.value.sourceAllowed(ref.siteId))return null
+        val options=if(detail.options.isNotEmpty())detail.options else try {
+            data.detail(detail.card).options
+        } catch(e:CancellationException) {throw e}
+        catch(_:DataFailure) {return null}
+        if(!settings.value.sourceAllowed(ref.siteId)||Sites.browserPlaybackOrigin(ref.siteId)!=origin)return null
+        val own=options.filter{it.content==ref}
+        if(own.any{it.state==OptionState.AVAILABLE})return null
+        return own.firstOrNull{option->
+            val uri=Uri.parse(option.url)
+            option.state==OptionState.UNSUPPORTED&&uri.scheme=="https"&&uri.encodedAuthority==Uri.parse(origin).encodedAuthority&&
+                uri.encodedPath?.matches(Regex("/v/[A-Za-z0-9_-]+"))==true&&uri.encodedQuery==null&&uri.encodedFragment==null
+        }
+    }
+    private fun openBrowser(address:Uri){
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW,address).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_:ActivityNotFoundException) {
+            Toast.makeText(this,R.string.tv_browser_not_available,Toast.LENGTH_LONG).show()
+        } catch (_:SecurityException) {
+            Toast.makeText(this,R.string.tv_browser_not_available,Toast.LENGTH_LONG).show()
+        }
+    }
+    private fun chooseEmbedded(card:Card,option:SourceOption,position:Long){
+        if(playerPreferences.automaticSources){startEmbedded(card,option,position);return}
+        val window=overlay(getString(R.string.ux_sources),true,back=::cancelEntry)
+        window.update(listOf(ClassicRow(option.id,option.scoped().label))){id->
+            if(id==option.id){window.close();startEmbedded(card,option,position)}
+        }
+    }
+    private fun startEmbedded(card:Card,option:SourceOption,position:Long){
+        if(!foreground||pendingCheckpoint==null)return
+        cancelSources()
+        val revision=sourceRevision
+        sourceStartJob=scope.launch{
+            try{
+                val resolved=if(settings.value.sourceAllowed(option.content.siteId))
+                    DrakkarPlayback.resolve(host,option.scoped()) else null
+                if(revision!=sourceRevision||!foreground)return@launch
+                if(resolved==null||!settings.value.sourceAllowed(option.content.siteId)){
+                    embeddedFailure(card,option,position);return@launch
+                }
+                val ready=option.copy(state=OptionState.AVAILABLE,reason="").scoped()
+                sourceOptions.clear();primedSources.clear();sourceResolutionFailures.clear()
+                primedSources[ready.id]=resolved
+                sourceState.value=SourcePool(listOf(ready),false)
+                play(card,listOf(ready),position)
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){if(revision==sourceRevision&&foreground)embeddedFailure(card,option,position)}
+        }
+    }
+    private fun embeddedFailure(card:Card,option:SourceOption,position:Long){
+        val allowed=settings.value.sourceAllowed(option.content.siteId)
+        val window=overlay(getString(R.string.ux_sources),back=::cancelEntry)
+        window.update(emptyList(),listOf(
+            ClassicAction("retry",getString(R.string.tv_retry),allowed){window.close();startEmbedded(card,option,position)},
+            ClassicAction("browser",getString(R.string.tv_embedded_browser),allowed){cancelEntry();openBrowser(Uri.parse(option.url))}
+        ),getString(R.string.tv_embedded_failed))
     }
     private fun cancelEntry()=cancelEntry(true)
     private fun cancelEntry(restore:Boolean){

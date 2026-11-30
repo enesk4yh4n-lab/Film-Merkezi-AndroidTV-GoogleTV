@@ -16,9 +16,8 @@ class UpdateRemovalUiTest {
         try{
             f.start(customData=UpdateTestData.empty())
             f.main{f.activity.settingsForTest();f.tag("settings-category:updates").requestFocus()}
-            f.waitFor{f.activity.updateCenterForTest()?.keys()?.contains("installed")==true}
+            f.waitFor{f.activity.updateCenterForTest()?.keys()?.size==4}
             val center=checkNotNull(f.activity.updateCenterForTest())
-            f.main{center.select("installed")};f.waitFor{center.keys().size==4}
             val key=center.keys().single{it.endsWith("/p002")}
             f.main{center.select(key);center.select("remove")}
             f.waitFor{f.activity.settingsDialogForTest()?.isShowing==true}

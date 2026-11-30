@@ -120,6 +120,7 @@ class CatalogNavigationCacheTest {
                 fixture.main{
                     assertSame(header,fixture.activity.findViewById(R.id.tv_query))
                     assertEquals(if(index%2==0)"MOVIES"else"HOME",fixture.activity.snapshotForUiTest().getString("screen"))
+                    assertEquals(tab,fixture.activity.currentFocus?.id)
                     header.postOnAnimation{drawn.countDown()}
                 }
                 assertTrue(drawn.await(2,TimeUnit.SECONDS))

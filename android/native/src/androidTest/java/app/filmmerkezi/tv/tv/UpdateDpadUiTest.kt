@@ -12,9 +12,12 @@ class UpdateDpadUiTest {
         fun press(key:Int)=f.ins.sendKeyDownUpSync(key)
         try{
             f.start(customData=UpdateTestData.empty());f.main{f.activity.settingsForTest();f.tag("settings-category:updates").requestFocus()}
-            f.waitFor{f.activity.updateCenterForTest()?.keys()?.contains("add")==true}
+            f.waitFor{f.activity.updateCenterForTest()?.actionKeys()?.contains("repositories")==true}
             val center=checkNotNull(f.activity.updateCenterForTest());val rows=(0 until 100).map{ClassicRow("long:$it","Deneme $it")};val actions=listOf(ClassicAction("test-action","Yeniden dene"){})
-            f.main{center.select("add")};f.waitFor{center.keys().isNotEmpty()}
+            f.main{center.select("repositories")}
+            f.waitFor{center.keys().isNotEmpty()||center.actionKeys().contains("add")}
+            if(center.actionKeys().contains("add"))f.main{center.select("add")}
+            f.waitFor{center.keys().contains("search")}
             f.main{center.update(rows,actions);center.requestKey("long:50")};stage="initial50";wait("long:50")
             f.main{center.update(rows.map{it.copy(description="Güncellenen durum")},actions)};stage="updated50";delay(200);wait("long:50")
             press(KeyEvent.KEYCODE_DPAD_LEFT);f.waitFor(5000){f.tag("settings-category:updates").hasFocus()}
@@ -23,7 +26,7 @@ class UpdateDpadUiTest {
             press(KeyEvent.KEYCODE_DPAD_DOWN);stage="footer";wait("test-action")
             press(KeyEvent.KEYCODE_DPAD_UP);stage="footerUp99";wait("long:99")
             f.main{center.update(emptyList(),actions)};stage="emptyFooter";wait("test-action")
-            press(KeyEvent.KEYCODE_BACK);stage="parentAdd";wait("add")
+            press(KeyEvent.KEYCODE_BACK);stage="parentRepository";if(center.actionKeys().contains("add"))wait("add")else wait("repositories")
             File(f.context.getExternalFilesDir(null),"updates-long-dpad.txt").writeText("PASS: 100 rows, resized rows, category resume, footer, empty list, parent focus")
         }finally{f.close()}
     }

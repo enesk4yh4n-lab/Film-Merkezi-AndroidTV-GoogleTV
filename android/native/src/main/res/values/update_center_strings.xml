@@ -1,5 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="hub_my_repositories">Depolarım</string>
+    <string name="hub_manage">Yönet</string>
+    <string name="hub_install_plugin">Yükle</string>
+    <string name="hub_plugins">Eklentiler</string>
+    <string name="hub_plugin_totals">%1$d yüklü · %2$d yüklenebilir · %3$d güncelleme</string>
+    <string name="hub_update_all_count">Tümünü güncelle (%1$d)</string>
+    <string name="hub_install_all_count">Yeni eklentileri yükle (%1$d)</string>
+    <string name="hub_restart_title">Yeniden başlat</string>
+    <string name="hub_restart_message">Eklenti değişiklikleri hazır. Etkinleştirmek için Film Merkezi’ni yeniden başlat.</string>
+    <string name="updates_restart">Yeniden başlat</string>
+    <string name="apk_download_pause_action">Duraklat</string>
+    <string name="apk_download_resume">İndirmeye devam et</string>
+    <string name="apk_download_paused">İndirme duraklatıldı · %1$d%%</string>
+    <plurals name="hub_repository_total">
+        <item quantity="one">%d depo</item>
+        <item quantity="other">%d depo</item>
+    </plurals>
     <string name="updates_app_unchecked">Uygulama henüz kontrol edilmedi</string>
     <string name="updates_app_checking">Uygulama kontrol ediliyor…</string>
     <string name="updates_app_current">Uygulama güncel</string>

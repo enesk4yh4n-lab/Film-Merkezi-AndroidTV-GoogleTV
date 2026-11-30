@@ -32,44 +32,32 @@ class UpdateHubUiTest {
             threeInstalled(m);state.value=DistributionStatus();m.notices.update{NoticeState()}
             f.start(AppSettings(largeText=large),UpdateTestData.empty());f.waitFor{f.activity.hasWindowFocus()}
             f.main{f.activity.settingsForTest();f.tag("settings-category:updates").requestFocus()}
-            f.waitFor{f.activity.updateCenterForTest()?.keys()?.contains("add")==true}
             fun center()=checkNotNull(f.activity.updateCenterForTest())
-            assertEquals(listOf("add","installed","updates","management","repositories","technical"),center().keys())
-            f.main{assertTrue(center().titles().any{it.endsWith("3")})};passed("root_five_clear_choices_and_installed_count")
-            press(f,KeyEvent.KEYCODE_DPAD_RIGHT);focused(f,"add")
-            press(f,KeyEvent.KEYCODE_DPAD_UP);f.main{assertSame(f.tag("settings:back"),f.activity.currentFocus)}
-            press(f,KeyEvent.KEYCODE_DPAD_DOWN);focused(f,"add");passed("header_back_down_returns_to_first_action")
-            press(f,KeyEvent.KEYCODE_DPAD_CENTER)
-            f.waitFor{center().keys().count{it.startsWith("catalog:")}==4}
-            val c=withContext(Dispatchers.IO){m.catalog()};assertEquals(4,c.availableCount);assertEquals(3,c.installedCount)
-            val fresh=c.fresh.single();assertEquals("p005",fresh.entry.id)
-            f.main{center().focusFirst()};focused(f,"catalog:"+fresh.key)
-            f.screenshot("update-hub-catalog-${f.context.resources.displayMetrics.widthPixels}.png")
-            press(f,KeyEvent.KEYCODE_DPAD_CENTER);f.waitFor{f.tag("updates:install-selected") is android.widget.Button&&(f.tag("updates:install-selected") as android.widget.Button).text.toString().contains("1")}
-            focused(f,"catalog:"+fresh.key);passed("flat_catalog_only_uninstalled_site_selectable_focus_kept")
-            press(f,KeyEvent.KEYCODE_DPAD_DOWN);focused(f,"install-selected")
-            press(f,KeyEvent.KEYCODE_DPAD_RIGHT);focused(f,"select-all")
-            press(f,KeyEvent.KEYCODE_DPAD_RIGHT);focused(f,"add-repo")
-            press(f,KeyEvent.KEYCODE_DPAD_CENTER);f.waitFor{center().keys()==listOf("search","search-user","address")}
-            press(f,KeyEvent.KEYCODE_BACK);focused(f,"add-repo");passed("repository_add_is_optional_footer_and_back_keeps_origin")
-            press(f,KeyEvent.KEYCODE_BACK);focused(f,"add")
-            f.main{center().select("installed")};f.waitFor{center().keys().size==3};assertFalse(center().keys().any{it.endsWith("/r002")})
-            f.main{assertEquals(listOf("P002","P003","P004"),center().titles())}
-            press(f,KeyEvent.KEYCODE_BACK);focused(f,"installed");passed("installed_page_groups_resolvers_under_sites")
-            f.main{center().select("updates")};f.waitFor{center().keys()==listOf("application")}
-            f.main{center().select("application")};f.waitFor{f.tag("updates:update-application")!=null}
-            f.main{assertFalse(f.tag("updates:update-application").isEnabled)}
-            press(f,KeyEvent.KEYCODE_BACK);focused(f,"application");press(f,KeyEvent.KEYCODE_BACK);focused(f,"updates");passed("updates_page_single_application_action_disabled_without_release")
-            f.main{center().select("technical")};f.waitFor{center().keys().contains("notifications")}
-            f.main{center().focusFirst()};focused(f,"notifications")
-            press(f,KeyEvent.KEYCODE_DPAD_UP);focused(f,"back");press(f,KeyEvent.KEYCODE_DPAD_UP);f.main{assertSame(f.tag("settings:back"),f.activity.currentFocus)}
-            press(f,KeyEvent.KEYCODE_DPAD_DOWN);focused(f,"back");passed("advanced_header_up_and_down_reachable")
-            f.main{center().select("notifications")};f.waitFor{center().keys().size==3}
+            val c=withContext(Dispatchers.IO){m.catalog()}
+            val fresh=c.fresh.single()
+            f.waitFor{center().keys().contains(fresh.key)}
+            f.main{
+                assertEquals(listOf("P002","P003","P004","P005"),center().titles())
+                assertEquals(f.activity.getString(R.string.hub_install_plugin),center().row(fresh.key).actionLabel)
+                assertEquals(f.activity.getString(R.string.hub_manage),center().row(c.plugins.first().key).actionLabel)
+                assertTrue(center().actionKeys().containsAll(listOf("application","repositories","technical")))
+            }
+            passed("all_packages_share_the_same_ordered_list")
+            press(f,KeyEvent.KEYCODE_DPAD_RIGHT);focused(f,"application")
+            press(f,KeyEvent.KEYCODE_DPAD_RIGHT);focused(f,"repositories")
+            press(f,KeyEvent.KEYCODE_DPAD_UP);focused(f,"back")
+            press(f,KeyEvent.KEYCODE_DPAD_LEFT);focused(f,"technical")
+            press(f,KeyEvent.KEYCODE_DPAD_CENTER);f.waitFor{f.activity.settingsDialogForTest()?.isShowing==true}
+            press(f,KeyEvent.KEYCODE_BACK);focused(f,"technical")
+            f.main{center().select("technical");f.activity.settingsDialogForTest()!!.choose(0)}
+            f.waitFor{center().keys().size==3}
             f.main{center().requestKey("notice:NEW_PLUGINS")};focused(f,"notice:NEW_PLUGINS");press(f,KeyEvent.KEYCODE_DPAD_CENTER)
-            f.waitFor{NoticeKind.NEW_PLUGINS in m.notices.value.disabled};assertTrue(NoticeKind.NEW_PLUGINS in UpdateNoticeStore(f.context).value.disabled)
-            f.main{center().select("reset-notices")};f.waitFor{m.notices.value==NoticeState()};passed("notification_category_and_reset_persist")
-            press(f,KeyEvent.KEYCODE_BACK);focused(f,"notifications");press(f,KeyEvent.KEYCODE_BACK);focused(f,"technical")
-            f.screenshot("update-hub-home-${f.context.resources.displayMetrics.widthPixels}.png")
+            f.waitFor{NoticeKind.NEW_PLUGINS in m.notices.value.disabled}
+            f.main{center().select("reset-notices")};f.waitFor{m.notices.value==NoticeState()}
+            press(f,KeyEvent.KEYCODE_BACK);f.waitFor{f.activity.settingsDialogForTest()?.isShowing==true}
+            press(f,KeyEvent.KEYCODE_BACK);focused(f,"technical")
+            passed("advanced_is_a_dialog_and_back_restores_focus")
+            f.screenshot("unified-update-hub-${f.context.resources.displayMetrics.widthPixels}.png")
             // Run the real signed package staging/activation with cached DEX. Deliberately replace
             // only process restart so instrumentation can inspect and restore its fixture set.
             val ins=f.ins;fun asset(path:String)=ins.context.assets.open("pilot-test/$path").use{it.readBytes()}
@@ -80,8 +68,12 @@ class UpdateHubUiTest {
             val calls=mutableListOf<String>();InstallCompletion.finish({true},{installer.activate();calls.add("activate")},{calls.add("restart")},{calls.add("defer")})
             assertEquals(listOf("activate","restart"),calls);assertEquals(8,m.store.snapshot().getJSONObject("packages").length());assertTrue(m.store.restartRequired)
             ModuleRuntime.register(m.store.snapshot());assertEquals(4,app.filmmerkezi.tv.core.Sites.all.size);passed("signed_cached_install_activates_all_dependencies_and_requests_restart")
-            f.waitFor{center().keys().contains("apply")};f.main{center().select("add")};f.waitFor{center().keys().size==4};f.main{center().focusFirst()};focused(f,"install-selected")
-            passed("prepared_install_keeps_finish_action_instead_of_reinstalling")
+            f.waitFor{center().keys().contains("install-job")}
+            f.main{center().select("install-job")}
+            f.waitFor{f.activity.settingsDialogForTest()?.isShowing==true}
+            f.main{assertEquals(f.activity.getString(R.string.updates_restart),
+                f.activity.settingsDialogForTest()!!.getButton(android.content.DialogInterface.BUTTON_POSITIVE).text.toString())}
+            passed("restart_pending_is_accessible_from_the_unified_list")
         }finally{state.value=old;m.notices.update{NoticeState()};m.notices.update{prefs};write(f,"update-hub-ui.json");f.close()}
     }}
 
@@ -131,8 +123,8 @@ class UpdateHubUiTest {
             f.main{f.activity.noticePopupForTest()!!.panelForTest().select("notice-ignore")};f.waitFor{f.activity.noticePopupForTest()==null}
             assertTrue(appToken in UpdateNoticeStore(f.context).value.ignored);assertFalse(token in m.notices.value.ignored);passed("application_ignore_does_not_disable_plugin_notices")
             m.notices.update{NoticeState()};f.main{f.activity.noticesForTest(false);f.activity.noticesForTest()};f.waitFor{f.activity.noticePopupForTest()?.showing==true}
-            f.main{f.activity.noticePopupForTest()!!.panelForTest().select("notice-inspect")};f.waitFor{f.tag("updates:update-application")!=null}
-            f.main{assertTrue(f.tag("updates:update-application").isEnabled);assertNull(f.activity.noticePopupForTest())};passed("inspect_opens_single_update_action_inside_classic_settings")
+            f.main{f.activity.noticePopupForTest()!!.panelForTest().select("notice-inspect")};f.waitFor{f.tag("updates:application")!=null}
+            f.main{assertTrue(f.tag("updates:application").isEnabled);assertNull(f.activity.noticePopupForTest())};passed("inspect_opens_single_update_action_inside_classic_settings")
             f.main{f.activity.noticesForTest(false)};m.notices.update{NoticeState()};state.value=DistributionStatus()
             val screen=TvActivity::class.java.getDeclaredField("settingsScreen").apply{isAccessible=true}.get(f.activity)
             val panelOwner=SettingsScreen::class.java.getDeclaredField("updates").apply{isAccessible=true}.get(screen) as DistributionPanel
@@ -144,7 +136,7 @@ class UpdateHubUiTest {
             val popupField=DistributionPanel::class.java.getDeclaredField("noticePopup").apply{isAccessible=true}
             f.waitFor{(popupField.get(panelOwner) as? UpdateNoticePopup)?.showing==true}
             f.main{(popupField.get(panelOwner) as UpdateNoticePopup).panelForTest().select("notice-inspect")}
-            f.waitFor{f.activity.updateCenterForTest()?.keys()?.count{it.startsWith("catalog:")}==4}
+            f.waitFor{f.activity.updateCenterForTest()?.titles()==listOf("P002","P003","P004","P005")}
             passed("trusted_signed_repository_offers_uninstalled_plugins_and_inspect_opens_flat_catalog")
         }finally{f.main{popup?.close();f.activity.noticesForTest(false)};uiScope.cancel();state.value=old;m.notices.update{NoticeState()};m.notices.update{prefs};write(f,"update-notices-ui.json");f.close()}
     }}

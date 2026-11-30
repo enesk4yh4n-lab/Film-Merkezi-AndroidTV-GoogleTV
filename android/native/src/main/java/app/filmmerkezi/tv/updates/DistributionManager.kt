@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.*
 import java.io.File
+import java.security.MessageDigest
 
 data class DistributionStatus(val release:UpdateProtocol.Release?=null,val busy:Boolean=false,val message:String="",val apk:File?=null,val checkedAt:Long=0,val moduleUpdates:Int=0,
     val appCheck:CheckState=CheckState.UNCHECKED,val appError:String="",val repositoryChecks:Map<String,RepositoryCheck> = emptyMap(),val pluginError:String="")
@@ -24,13 +25,14 @@ internal data class ApkDownload(
     val percent get()=if(total>0)(100*bytes.coerceIn(0,total)/total).toInt()else 0
 }
 data class RepositoryProbe(val url:String,val raw:ByteArray,val signature:String,val index:UpdateProtocol.Index){val fingerprint get()=UpdateProtocol.fingerprint(index.publicKey)}
-class DistributionManager internal constructor(private val context:Context,val transport:UpdateTransport=UpdateTransport(context)) {
+class DistributionManager internal constructor(private val context:Context,val transport:UpdateTransport=UpdateTransport(context),verificationKey:String?=null) {
     val store=DistributionStore(context)
     val notices=UpdateNoticeStore(context)
     private val discovery=RepositoryDiscovery({url,limit->transport.bytes(url,limit,10000)})
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private val installRun=MutableStateFlow(PluginInstallRun())
     internal val pluginInstall=installRun.asStateFlow()
+    @Volatile internal var restartPromptShown=false
     @Volatile private var unrecordedInstall:List<PackageInstaller.Candidate>?=null
     private val operation=Mutex()
     private var foregroundJob:Job?=null
@@ -45,6 +47,7 @@ class DistributionManager internal constructor(private val context:Context,val t
     fun recordIssue(error:Throwable){lastIssue=(error.message?:error.javaClass.simpleName).take(2000)}
     @Synchronized internal fun startPluginInstall(plan:List<PackageInstaller.Candidate>?=null) {
         if(installRun.value.busy)return
+        restartPromptShown=false
         val toRecord=plan?:unrecordedInstall
         unrecordedInstall=toRecord
         val planned=toRecord?.count{it.manifest.type=="site"}?:0
@@ -60,8 +63,23 @@ class DistributionManager internal constructor(private val context:Context,val t
         }
     }
     val status:StateFlow<DistributionStatus> = state.asStateFlow()
-    fun readyApk():File?=state.value.release?.let{release->state.value.apk?.takeIf{it.name=="application-${release.code}.apk"&&it.exists()}}
-    private val key=context.assets.open("update-public-key.txt").bufferedReader().use{it.readText().trim()}
+    fun readyApk():File?=state.value.let{v->v.release?.let{release->v.apk?.takeIf{it==apkFile(release)&&it.length()==release.size.toLong()}}}
+    private val key=verificationKey?:context.assets.open("update-public-key.txt").bufferedReader().use{it.readText().trim()}
+    init {
+        scope.launch { operation.withLock {
+            try {
+                val saved=store.snapshot()
+                val raw=saved.optString("appFeed").takeIf{it.isNotBlank()}?.toByteArray(Charsets.UTF_8)?:return@withLock
+                UpdateProtocol.verify(raw,saved.getString("appFeedSignature"),key)
+                val release=UpdateProtocol.release(raw)
+                require(release.code==saved.getInt("appHighestCode")&&UpdateProtocol.sha(raw)==saved.getString("appFeedHash"))
+                if(release.code>installedCode&&state.value.release==null){
+                    state.update{it.copy(release=release,appCheck=CheckState.AVAILABLE)}
+                    restoreApk(release)
+                }
+            }catch(e:CancellationException){throw e}catch(e:Exception){recordIssue(e)}
+        }}
+    }
     companion object {
         const val APP_ROOT="https://raw.githubusercontent.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/main/"
         private var singleton:DistributionManager?=null
@@ -71,47 +89,86 @@ class DistributionManager internal constructor(private val context:Context,val t
         if(!apkRun.value.running&&!state.value.busy&&foregroundJob?.isActive!=true&&System.currentTimeMillis()-state.value.checkedAt>=1800000)foregroundJob=scope.launch{
         try{check()}catch(e:CancellationException){throw e}catch(e:Exception){recordIssue(e);state.update{it.copy(busy=false,pluginError=e.message.orEmpty())}}
     }}
-    suspend fun check()=operation.withLock{
+    suspend fun check()=withContext(Dispatchers.IO){operation.withLock{
         DistributionChecks.run(state.value,installedCode,repositories().filter{it.optBoolean("enabled",true)}.map{RepositoryCheck(it.getString("key"),it.getString("name"))},application={
             val bytes=transport.bytes(APP_ROOT+"update.json");val sig=transport.bytes(APP_ROOT+"update.sig",2048).toString(Charsets.US_ASCII);UpdateProtocol.verify(bytes,sig,key)
             val release=UpdateProtocol.release(bytes);val hash=UpdateProtocol.sha(bytes);val previous=store.snapshot()
             require(release.code>=previous.optInt("appHighestCode",0)){"Eski uygulama bildirimi reddedildi"}
             require(release.code!=previous.optInt("appHighestCode",0)||previous.optString("appFeedHash")==hash){"Aynı sürümde farklı bildirim reddedildi"}
-            store.commit{it.put("appHighestCode",release.code).put("appFeedHash",hash)}
+            if(previous.optString("appFeedHash")!=hash||!previous.has("appFeed")){
+                store.commit{it.put("appHighestCode",release.code).put("appFeedHash",hash)
+                    .put("appFeed",bytes.toString(Charsets.UTF_8)).put("appFeedSignature",sig)}
+            }
             release
         },refresh={refresh(it)},count={availableUpdates()},emit={state.value=it})
-    }
+        restoreApk(state.value.release)
+    }}
     @OptIn(DelicateCoroutinesApi::class)
     @Synchronized internal fun startApkDownload():Job?{
         if(apkJob?.isCompleted==false)return apkJob
         val release=state.value.release?:return null
         if(readyApk()!=null)return null
-        val initial=ApkDownload(release.code,ApkDownloadPhase.STARTING,total=release.size.toLong())
+        val bytes=apkRun.value.takeIf{it.code==release.code}?.bytes?:0
+        val initial=ApkDownload(release.code,ApkDownloadPhase.STARTING,bytes,release.size.toLong())
         apkRun.value=initial
         return scope.launch(start=CoroutineStart.ATOMIC){transferApk(release,initial)}.also{apkJob=it}
     }
     @Synchronized internal fun cancelApkDownload(){apkJob?.cancel()}
     suspend fun downloadApk(){startApkDownload()?.join()}
 
+    private fun apkFile(release:UpdateProtocol.Release)=File(store.directory,"application-${release.code}.apk")
+    private fun apkPart(release:UpdateProtocol.Release)=File(store.directory,"application-${release.code}-${release.hash}.partial.apk")
+    private fun verifyApk(file:File,release:UpdateProtocol.Release) {
+        require(file.length()==release.size.toLong()){"APK boyutu eşleşmiyor"}
+        val digest=MessageDigest.getInstance("SHA-256")
+        file.inputStream().use{input->
+            val buffer=ByteArray(32768)
+            while(true){val n=input.read(buffer);if(n<0)break;digest.update(buffer,0,n)}
+        }
+        require(digest.digest().joinToString(""){"%02x".format(it.toInt()and 255)}==release.hash){"Dosya özeti eşleşmiyor"}
+        val info=context.packageManager.getPackageArchiveInfo(file.path,PackageManager.GET_SIGNATURES)?:error("APK okunamadı")
+        require(info.packageName==context.packageName&&info.versionCode==release.code){"APK kimliği/sürümü eşleşmiyor"}
+        require(info.signatures?.any{UpdateProtocol.sha(it.toByteArray())==release.certificate}==true){"APK imzası yayın bildirimiyle eşleşmiyor"}
+        val own=context.packageManager.getPackageInfo(context.packageName,PackageManager.GET_SIGNATURES).signatures.orEmpty().map{UpdateProtocol.sha(it.toByteArray())}
+        require(release.certificate in own){"Bu deneme kurulumundan kalıcı imzaya geçiş gerekiyor. Önce kayıtları dışa aktarın; uygulamayı kaldırarak devam etmeyin."}
+    }
+    private fun restoreApk(release:UpdateProtocol.Release?){
+        if(apkRun.value.running)return
+        if(release==null){state.update{it.copy(apk=null)};apkRun.value=ApkDownload();return}
+        store.directory.listFiles().orEmpty().filter{file->
+            apkArtifact.matches(file.name)&&!file.name.startsWith("application-${release.code}-")&&file!=apkFile(release)
+        }.forEach{it.delete()}
+        if(readyApk()!=null)return
+        val file=apkFile(release)
+        val partial=apkPart(release)
+        val ready=file.isFile&&runCatching{verifyApk(file,release)}.onFailure{recordIssue(it);file.delete()}.isSuccess
+        state.update{it.copy(apk=file.takeIf{ready})}
+        val bytes=if(ready)release.size.toLong()else partial.length().takeIf{it in 1L..release.size.toLong()}?:0L
+        val phase=when{ready->ApkDownloadPhase.READY;bytes>0->ApkDownloadPhase.CANCELLED;else->ApkDownloadPhase.IDLE}
+        apkRun.value=ApkDownload(release.code,phase,bytes,release.size.toLong())
+    }
+    private val apkArtifact get()=Regex("application-[0-9]+(?:-[a-zA-Z0-9]+\\.partial)?\\.apk")
+    internal suspend fun applyPreparedPlugins()=withContext(Dispatchers.IO){
+        if(!store.restartRequired){
+            val installer=PackageInstaller(this@DistributionManager)
+            if(!store.snapshot().has("pending"))installer.stageReady(requireAll=true)
+            installer.activate()
+        }
+    }
     private suspend fun transferApk(release:UpdateProtocol.Release,initial:ApkDownload){
-        val file=File(store.directory,"application-${release.code}.apk")
-        var staging:File?=null
+        val file=apkFile(release)
+        val partial=apkPart(release)
         var outcome=initial.copy(phase=ApkDownloadPhase.CANCELLED)
         try{
             operation.withLock{
                 require(state.value.release==release){"Yeni sürüm bildirimi değişti"}
                 require(Build.VERSION.SDK_INT>=release.minSdk){"Bu Android sürümü yeni APK'yı desteklemiyor"}
                 check(store.directory.isDirectory||store.directory.mkdirs()){"APK indirme klasörü açılamadı"}
-                val partial=File.createTempFile("application-${release.code}-",".partial.apk",store.directory).also{staging=it}
-                transport.download(release.url,partial,release.size,release.hash,verifying={
-                    apkRun.update{if(it.running)it.copy(phase=ApkDownloadPhase.VERIFYING)else it}
-                }){n->apkRun.update{if(it.running)it.copy(phase=ApkDownloadPhase.DOWNLOADING,bytes=n)else it}}
-                currentCoroutineContext().ensureActive()
-                val info=context.packageManager.getPackageArchiveInfo(partial.path,PackageManager.GET_SIGNATURES)?:error("APK okunamadı")
-                require(info.packageName==context.packageName&&info.versionCode==release.code){"APK kimliği/sürümü eşleşmiyor"}
-                require(info.signatures?.any{UpdateProtocol.sha(it.toByteArray())==release.certificate}==true){"APK imzası yayın bildirimiyle eşleşmiyor"}
-                val own=context.packageManager.getPackageInfo(context.packageName,PackageManager.GET_SIGNATURES).signatures.orEmpty().map{UpdateProtocol.sha(it.toByteArray())}
-                require(release.certificate in own){"Bu deneme kurulumundan kalıcı imzaya geçiş gerekiyor. Önce kayıtları dışa aktarın; uygulamayı kaldırarak devam etmeyin."}
+                transport.downloadApkPart(release.url,partial,release.size){n->
+                    apkRun.update{if(it.running)it.copy(phase=ApkDownloadPhase.DOWNLOADING,bytes=n)else it}
+                }
+                apkRun.value=initial.copy(phase=ApkDownloadPhase.VERIFYING,bytes=initial.total)
+                try{verifyApk(partial,release)}catch(e:Exception){partial.delete();throw e}
                 currentCoroutineContext().ensureActive()
                 check(partial.renameTo(file)){"Doğrulanmış APK kaydedilemedi"}
                 state.update{it.copy(apk=file,message="APK doğrulandı; kurulum için hazır")}
@@ -122,13 +179,16 @@ class DistributionManager internal constructor(private val context:Context,val t
             state.update{it.copy(message=e.message?:"İndirme başarısız",apk=null)}
             outcome=initial.copy(phase=ApkDownloadPhase.FAILED,failure=UpdateProblem.classify(e))
         }finally{
-            staging?.delete()
-            apkRun.value=outcome
+            apkRun.value=if(outcome.phase==ApkDownloadPhase.READY)outcome
+                else outcome.copy(bytes=partial.length().coerceIn(0,outcome.total))
         }
     }
     fun repositories():List<JSONObject>{val o=store.snapshot().getJSONObject("repositories");return o.keys().asSequence().map{o.getJSONObject(it)}.toList()}
     fun inventory():PluginInventory {val revision=store.revision.value;inventoryCache?.takeIf{it.first==revision}?.let{return it.second}
-        return PluginInventory(store.snapshot(),repositories().associate{it.getString("key") to index(it)},installedCode).also{inventoryCache=revision to it}}
+        val indices=repositories().mapNotNull{repo->
+            runCatching{repo.getString("key") to index(repo)}.onFailure(::recordIssue).getOrNull()
+        }.toMap()
+        return PluginInventory(store.snapshot(),indices,installedCode).also{inventoryCache=revision to it}}
     fun catalog():PluginCatalog {
         val revision=store.revision.value;catalogCache?.takeIf{it.first==revision}?.let{return it.second}
         val snapshot=store.snapshot();val all=snapshot.getJSONObject("repositories");val repos=all.keys().asSequence().map{all.getJSONObject(it)}.toList()

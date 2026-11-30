@@ -49,6 +49,10 @@ Her çağrı `site` metadata nesnesini içerir. Alanların tam dönüşümü [Pl
 | trim | site | `{}` |
 | resolve (resolver paketi) | site, option | oynatılabilir kaynak |
 
+Site paketi, manifestteki isteğe bağlı `site.browserPlaybackOrigin` alanıyla gömülü kaynaklarının HTTPS alan adını bildirebilir. Kullanıcı İzle dediğinde, doğrudan oynatılabilir yerel kaynak bulunmayan seçili içeriğin `/v/<kimlik>` biçimindeki gömülü kaynağı doğrulanmış alan adıyla eşleşirse sistem tarayıcısında açılabilir. P021’in desteklenen Drakkar kaynağında çekirdek sistem WebView’iyle yayın adresini alır ve WebView’i kapatarak ExoPlayer’ı başlatır. Adres alınamazsa kullanıcı yeniden deneyebilir veya tarayıcıda açabilir. Bu davranış için ilgili APK özelliği gerekir; paketlere genel amaçlı WebView API’si verilmez.
+
+Başlangıç denetiminde `describe` ağ isteği yapmadan SDK bilgisini döndürür. Çözümleyici paketlerinde çekirdek bu denetim için başka bir kurulu sitenin veya geçici bir örneğin `site` nesnesini verebilir. Çözümleyici site ve içerik kimliğini `resolve` sırasında doğrular.
+
 Kart `schemaVersion`, `ref {siteId,pageUrl,kind}`, title ve isteğe bağlı metadata içerir. Katalog ve aramada `poster` için sitenin ilan ettiği uygun küçük afiş URL’si tercih edilir. Detay daha büyük bir URL döndürebilir. Kaynak `schemaVersion`, id, label, url, type (hls/mp4/dash/webm), referer, userAgent, cookie, headers, subtitles, playbackRequirements, mediaProfile, expiresAt, audioStreams ve variants taşır. Bir varyantta isteğe bağlı `bitrate` biliniyorsa bit/saniye olarak taşınabilir. Dizilerde sezon/bölüm numarası korunur. Başarısız yanıt boş başarılı liste diye dönülmez.
 
 Bölüm yanıtındaki isteğe bağlı `verifiedNumber: { season, number }`, sağlayıcının açıkça doğruladığı sezon ve bölüm koordinatlarını taşır. `season: 0` yalnız sağlayıcının özel bölüm olarak bildirdiği bölümde kullanılır. Kartın ham başlığı korunur ve numara uyuşmayan alternatif kaynaklar elenir.
