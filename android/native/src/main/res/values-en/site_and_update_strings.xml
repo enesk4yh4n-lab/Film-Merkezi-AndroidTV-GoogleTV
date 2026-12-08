@@ -1,0 +1,21 @@
+<resources>
+    <string name="detail_loading_title">Preparing content information</string>
+    <string name="detail_loading_hint">Loading description and playback options. Press Back to return to the previous screen.</string>
+    <string name="detail_load_failed">Could not load content information</string>
+    <string name="detail_load_failed_hint">The site response could not be completed. Try again or return to the previous screen.</string>
+    <string name="detail_load_http">The site returned HTTP %1$d. Try again or return to the previous screen.</string>
+    <string name="hub_network_policy">Shared CDN list</string>
+    <string name="hub_policy_none">No shared list yet. Add a compatible add-on repository.</string>
+    <string name="hub_policy_cached">Using the saved list</string>
+    <string name="hub_policy_checking">Checking the list…</string>
+    <string name="hub_policy_current">The list is up to date</string>
+    <string name="hub_policy_updated">The list was updated and is ready to use</string>
+    <string name="hub_policy_failed">Could not check; the saved list is kept</string>
+    <string name="hub_policy_cancelled">Check cancelled; the saved list is kept</string>
+    <string name="hub_policy_details">Revision %1$s · %2$d permission rules</string>
+    <string name="hub_policy_retry">Try again</string>
+    <string name="hub_repository_errors_short">Connection issue in %1$d repositories</string>
+    <string name="updates_boot_verifying">Verifying add-ons</string>
+    <string name="updates_boot_verifying_help">Startup is complete. Add-ons are being checked; you do not need to restart again.</string>
+    <string name="apk_download_restarted">The server could not resume the download; it restarted from the beginning.</string>
+</resources>

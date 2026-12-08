@@ -142,6 +142,23 @@ class TrackedCatalogTest {
         assertEquals(parent.ref, episode.card.seriesRef)
     }
 
+    @Test fun trdiziEpisodeArchiveSuffixDoesNotHideItsEpisodes(){
+        val tr=SiteSpec("p012","TRDiziİzle","https://www.trdiziizle.tv","/?s=","/tum-bolumler/",
+            ".listepisodes","[id=dizi-ismi]",seriesPath="/tum-bolumler/",
+            episodeSelector=".custom-scrollbar .bolumust a[href]")
+        val parent=Card(ContentRef(tr.id,tr.base+"/diziler/alti-ustu-istanbul-son-bolum-izle-18/",ContentKind.SERIES),"Altı Üstü İstanbul")
+        val doc=HtmlData.document("""
+            <div class="custom-scrollbar"><div class="bolumust">
+              <a href="/alti-ustu-istanbul-24-bolum-izle-full-tek-parca/">24.Bölüm 07 Aralık 2026</a>
+              <a href="/alti-ustu-istanbul-23-bolum-full-izle-tek-parca/">23.Bölüm 30 Kasım 2026</a>
+              <a href="/baska-dizi-1-bolum-izle/">Başka dizi 1.Bölüm</a>
+            </div></div>
+        """.trimIndent(),parent.ref.pageUrl)
+        val episodes=CatalogParser(tr).episodes(doc,parent)
+        assertEquals(listOf(23,24),episodes.map{it.number.number})
+        assertTrue(episodes.all{it.series==parent.ref})
+    }
+
     private fun evidence(c: Card) = JSONObject().put("title", c.title)
         .put("kind", c.ref.kind.name).put("url", c.ref.pageUrl).put("year", c.year ?: JSONObject.NULL)
         .put("yearHint", c.yearHint ?: JSONObject.NULL).put("original", c.originalTitle).put("aliases", JSONArray(c.aliases))

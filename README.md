@@ -28,7 +28,7 @@ Güncelleme Merkezi yeni APK ve eklentileri gösterir. APK kurulumu Android’in
 
 ### Eklenti sistemi geçişi
 
-0.13.8 sürümünden itibaren her site tek P eklentisi olarak dağıtılır. Önceki P/R paketleri kullanımdan kaldırılmıştır ve yeni sistemde çalışmaz. Yeni eklentileri kullanmak için Film Merkezi 0.13.8 veya daha güncel APK gerekir. Güncel APK’yı kurduktan sonra Güncelleme Merkezi’nde eski P ve R eklentilerini kaldırın, eklenti deposunu yenileyin ve yeni P paketlerini kurun. Listem, geçmiş ve izleme kayıtları bu kaldırma işleminden etkilenmez.
+0.13.8 sürümünden itibaren her site tek P eklentisi olarak dağıtılır. Önceki P/R paketleri kullanımdan kaldırılmıştır ve yeni sistemde çalışmaz. P004, P009 ve P012 düzeltmeleri için Film Merkezi 0.13.9 veya daha güncel APK ve ilgili eklenti güncellemeleri gerekir. Eklenti deposunu Güncelleme Merkezi’nden yenileyin. Listem, geçmiş ve izleme kayıtları korunur.
 
 ## Geliştirme
 
