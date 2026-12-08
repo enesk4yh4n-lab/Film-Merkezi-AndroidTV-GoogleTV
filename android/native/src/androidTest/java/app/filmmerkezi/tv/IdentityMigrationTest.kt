@@ -26,7 +26,7 @@ class IdentityMigrationTest {
             };db.version=1
         }
     }
-    @Test fun reindexFindsOldFirstInstallmentAndPreservesIdsLibraryAndProgress()=runBlocking{
+    @Test fun reindexJoinsNumberedAliasWhenImdbAnchorArrivesAndPreservesIdsLibraryAndProgress()=runBlocking{
         val name="identity-migration-v1.db";val libraryName="identity-migration-library.db"
         context.deleteDatabase(name);context.deleteDatabase(libraryName)
         val a=card("sinemacc","The Example").copy(imdbId="tt1111111",workId="work:old-first")
@@ -35,11 +35,12 @@ class IdentityMigrationTest {
             legacy(name,listOf(a.workId to a,b.workId to b))
             LibraryStore(context,libraryName).use{it.update(a,listed=true,positionMs=45000,durationMs=100000);it.rememberSearch("Example")}
             WorkStore(context,name).use{s->
-                val joined=s.item(b);assertEquals(a.workId,joined.identity);assertEquals(2,joined.alternatives.size)
-                assertEquals(a.workId,s.cached(b.workId)!!.identity)
+                val separate=s.item(b);assertEquals(b.workId,separate.identity);assertEquals(1,separate.alternatives.size)
+                assertEquals(b.workId,s.cached(b.workId)!!.identity)
+                assertEquals(a.workId,s.cached(a.workId)!!.identity)
                 assertEquals(a.workId,s.item(a.copy(title="Example HD izle")).identity)
             }
-            WorkStore(context,name).use{assertEquals(a.workId,it.item(b).identity)}
+            WorkStore(context,name).use{val joined=it.item(b);assertEquals(a.workId,joined.identity);assertEquals(2,joined.alternatives.size)}
             LibraryStore(context,libraryName).use{val row=it.records().single();assertTrue(row.listed);assertEquals(45000L,row.positionMs);assertEquals(listOf("Example"),it.searches())}
             SQLiteDatabase.openDatabase(context.getDatabasePath(name).path,null,SQLiteDatabase.OPEN_READONLY).use{assertEquals(2,it.version)}
         }finally{context.deleteDatabase(name);context.deleteDatabase(libraryName)}
