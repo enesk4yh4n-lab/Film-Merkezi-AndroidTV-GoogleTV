@@ -1,6 +1,7 @@
 package app.filmmerkezi.tv.tv
 
 import app.filmmerkezi.tv.core.CatalogVisit
+import app.filmmerkezi.tv.core.CatalogCachePolicy
 import app.filmmerkezi.tv.core.UnifiedPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -13,11 +14,12 @@ import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 
 /** The Activity owns the first-page reads; replacing a screen only replaces its observer. */
-internal class CatalogReads(private val scope: CoroutineScope) {
+internal class CatalogReads(private val scope: CoroutineScope,private val now:()->Long={System.currentTimeMillis()}) {
     private data class Result(
         val page: UnifiedPage? = null,
         val done: Boolean = false,
         val error: Throwable? = null,
+        val completedAt:Long=0,
     )
 
     private class Read(val visit: CatalogVisit) {
@@ -28,6 +30,12 @@ internal class CatalogReads(private val scope: CoroutineScope) {
     private val reads = LinkedHashMap<String, Read>(12, 0.75f, true)
     private var visible = emptyMap<String,Int>()
     private val forceNext=mutableSetOf<String>()
+    fun expired(key:String):Boolean {
+        val read=reads[key]?:return true
+        val result=read.result.value
+        return result.done&&(!CatalogCachePolicy.fresh(result.completedAt,now())||now()>=read.visit.validUntil||
+            (result.error!=null||result.page?.failures?.isNotEmpty()==true||result.page?.coverage?.any{it.partial}==true)&&now()-result.completedAt>=30_000)
+    }
 
     fun prioritize(keys: Map<String,Int>) {
         visible = keys
@@ -38,17 +46,18 @@ internal class CatalogReads(private val scope: CoroutineScope) {
     }
 
     fun observe(key: String, load: () -> Flow<UnifiedPage>): Flow<UnifiedPage> = flow {
+        if(expired(key))reads.remove(key)
         val read = reads[key] ?: Read(CatalogVisit(key in visible,forceNext.remove(key),visible[key]?:0)).also { entry ->
             reads[key] = entry
             entry.job = scope.launch(entry.visit, start = CoroutineStart.LAZY) {
                 try {
                     load().collect { entry.result.value = Result(page = it) }
-                    entry.result.value = entry.result.value.copy(done = true)
+                    entry.result.value = entry.result.value.copy(done = true,completedAt=now())
                 } catch (e: CancellationException) {
-                    entry.result.value = Result(done = true, error = e)
+                    entry.result.value = entry.result.value.copy(done = true, error = e,completedAt=now())
                     throw e
                 } catch (e: Exception) {
-                    entry.result.value = Result(done = true, error = e)
+                    entry.result.value = entry.result.value.copy(done = true, error = e,completedAt=now())
                 }
             }
             trimTo(12)

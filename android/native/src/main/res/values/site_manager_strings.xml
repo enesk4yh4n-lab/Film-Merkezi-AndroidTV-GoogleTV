@@ -1,7 +1,7 @@
 <resources>
     <string name="site_manager_title">Site yönetimi</string>
-    <string name="site_manager_help">Mevcut sitenin adı ve ana adresi değiştirilebilir. Ayrıştırıcı aynı kalır; farklı yapıda yeni site eklenmez. Listem ve izleme kayıtları korunur.</string>
-    <string name="site_manager_name">Görünen site adı</string>
+    <string name="site_manager_help">Eklentiler P kodlarıyla gösterilir. Ana adres değiştirilebilir; ayrıştırıcı ve içerik kayıtları korunur.</string>
+    <string name="site_manager_name">Eklenti kodu</string>
     <string name="site_manager_address">Site adresi (HTTPS)</string>
     <string name="site_manager_test">Adresi dene</string>
     <string name="site_manager_default">Varsayılana dön</string>

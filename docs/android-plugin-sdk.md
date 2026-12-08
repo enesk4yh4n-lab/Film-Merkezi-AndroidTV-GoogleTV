@@ -1,5 +1,7 @@
 # Android eklenti SDK v1
 
+Üretimdeki tek P paketi ve ortak CDN sistemi için [SDK v2 sözleşmesine](android-plugin-sdk-v2.md) bakın. Aşağıdaki belge yalnızca eski v1 P/R paket biçiminin tarihî sözleşmesidir; 0.13.8 ve üzeri uygulamalar yeni v2 deposunu kullanır.
+
 Çekirdek APK native arayüzü, ayarları, kimlik/kayıt depolarını, ağ taşımasını ve tek Media3 oynatıcıyı taşır. Site ayrıştırıcıları ve kaynak çözümleyicileri imzalı `kotlin-dex-v1` paketleridir. Tizen JavaScript paketleri kabul edilmez. Menü/izin/codec/DataSource yeteneği değişiklikleri APK güncellemesidir.
 
 ## Depo ve güven

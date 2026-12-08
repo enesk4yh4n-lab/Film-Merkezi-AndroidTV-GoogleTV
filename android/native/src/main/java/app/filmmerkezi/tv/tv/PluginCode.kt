@@ -9,4 +9,4 @@ internal fun pluginCode(idOrKey: String): String {
     return if (numberedPluginId.matches(id)) id.uppercase() else id
 }
 
-internal fun catalogPluginCode(siteId:String)=pluginCode(Sites.catalogPackageId(siteId))
+internal fun catalogPluginCode(siteId:String)=Sites.displayCode(siteId)

@@ -7,7 +7,13 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.selects.onTimeout
 
 data class SourcePool(val options:List<SourceOption>,val pending:Boolean,val progress:String="",val errors:List<SiteFailure> = emptyList())
-fun SourceOption.scoped()=if(id.startsWith(content.siteId+"|"))this else copy(id=content.siteId+"|"+TextKey.hash(content.pageUrl)+"|"+id,label=Sites.get(content.siteId).name+" · "+label)
+fun SourceOption.scoped():SourceOption {
+    val code=Sites.displayCode(content.siteId)
+    val name=runCatching{Sites.get(content.siteId).name}.getOrDefault("")
+    val clean=if(name.isNotBlank()&&label.startsWith(name+" · "))label.removePrefix(name+" · ")else label
+    return copy(id=if(id.startsWith(content.siteId+"|"))id else content.siteId+"|"+TextKey.hash(content.pageUrl)+"|"+id,
+        label=if(clean.startsWith(code+" · "))clean else code+" · "+clean)
+}
 internal fun SourcePool.withResolutionFailures(failures:Map<String,String>):SourcePool {
     if(failures.isEmpty())return this
     return copy(options=options.map{option->

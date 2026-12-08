@@ -5,6 +5,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DistributionChecksTest {
+    @Test fun automaticCheckKeepsPolicyUpdateOutcome()=runBlocking {
+        var latest=DistributionStatus()
+        DistributionChecks.run(latest,38,listOf(RepositoryCheck("a","A")),{release},{},{0},
+            repositoryResult={RepositoryCheck("a","A",CheckState.CURRENT,policyUpdated=true)},emit={latest=it})
+        assertTrue(latest.repositoryChecks.getValue("a").policyUpdated)
+    }
     private val release=UpdateProtocol.Release(38,"0.12.2",23,"https://example.test/app.apk",10,"a".repeat(64),"b".repeat(64),"Notes")
     @Test fun repositoryFailureCannotHideCurrentAppOrOtherRepository()=runBlocking {
         var latest=DistributionStatus()

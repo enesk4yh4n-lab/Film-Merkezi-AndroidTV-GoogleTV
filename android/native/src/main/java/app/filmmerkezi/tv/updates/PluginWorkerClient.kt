@@ -41,7 +41,8 @@ class PluginWorkerClient(private val context:Context,private val manager:Distrib
         verifyBoot()
         val all=manager.store.snapshot().getJSONObject("packages");val sites=all.keys().asSequence().filter{key->val m=UpdateProtocol.module(all.getJSONObject(key).getString("manifest").toByteArray());m.type=="site"&&m.site!!.getString("id")==siteId}.toList()
         val owner=sites.singleOrNull()?:throw DataFailure(FailureKind.UNSUPPORTED,"Bu site için eklenti kurun: $siteId","plugin")
-        val identity=if(type=="site")owner else{
+        val ownerModule=UpdateProtocol.module(all.getJSONObject(owner).getString("manifest").toByteArray())
+        val identity=if(type=="site"||ownerModule.unified)owner else{
             val m=UpdateProtocol.module(all.getJSONObject(owner).getString("manifest").toByteArray())
             val fields=payload.optJSONObject("option")?.optJSONObject("fields");val requested=fields?.optString("_resolverId").orEmpty()
             val d=(if(requested.isBlank())m.dependencies.firstOrNull()else m.dependencies.singleOrNull{it.id==requested&&(fields?.optString("_resolverPublisher").isNullOrBlank()||it.publisher==fields!!.getString("_resolverPublisher"))})?:throw DataFailure(FailureKind.UNSUPPORTED,"Bildirilen çözümleyici bağımlılığı yok","plugin");d.publisher+"/"+d.id

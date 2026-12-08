@@ -18,6 +18,8 @@ class PackageInstaller(private val manager:DistributionManager) {
         val raw=manager.transport.bytes(base+e.manifest);require(UpdateProtocol.sha(raw)==e.hash){"Manifest özeti eşleşmiyor"}
         val sig=manager.transport.bytes(base+e.manifest.removeSuffix(".json")+".sig",2048).toString(Charsets.US_ASCII)
         UpdateProtocol.verify(raw,sig,repo.getString("publicKey"));val m=UpdateProtocol.module(raw)
+        require(m.unified==(manager.index(repo).policy!=null)){"Paket ve depo SDK biçimi uyuşmuyor"}
+        CommonPolicyRuntime.validate(repo,m)
         require(m.id==e.id&&m.version==e.version&&m.type==e.type&&m.minApp==e.minApp){"Depo kaydı ve manifest uyuşmuyor"}
         require(m.minApp<=manager.installedCode&&m.minSdk<=Build.VERSION.SDK_INT){"Bu eklenti için daha yeni uygulama/Android gerekiyor"}
         return Candidate(repo,m,raw,sig)

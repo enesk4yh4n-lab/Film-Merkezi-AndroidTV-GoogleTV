@@ -35,10 +35,10 @@ internal fun providerIoFailure(error:IOException)=DataFailure(
     error.message?:"Ağ hatası","http",cause=error)
 
 /** Application-owned metadata transport. Cancellation affects only the caller's Call. */
-class ProviderNetwork(context: Context,private val originPolicy:((HttpUrl)->Unit)?=null,sharedPool:ConnectionPool?=null,private val cookies:MutableList<Cookie> = mutableListOf()) : WebTransport {
+class ProviderNetwork(context: Context,private val originPolicy:((HttpUrl)->Unit)?=null,sharedPool:ConnectionPool?=null,private val cookies:MutableList<Cookie> = mutableListOf(),purpose:String="site") : WebTransport {
     private val slots = Semaphore(2)
     private class CatalogTarget(val site:SiteSpec,val route:SectionRoute,val number:Int)
-    val client: OkHttpClient = LegacyTls.configure(context.applicationContext, OkHttpClient.Builder()
+    val client: OkHttpClient = app.filmmerkezi.tv.NetworkPermissionGate.client(LegacyTls.configure(context.applicationContext, OkHttpClient.Builder()
         .connectionPool(sharedPool?:ConnectionPool(3,1,TimeUnit.MINUTES))
         .addNetworkInterceptor{chain->try{originPolicy?.invoke(chain.request().url)}catch(e:Exception){throw IOException(e.message,e)};chain.proceed(chain.request())}
         .dns(object:Dns{override fun lookup(hostname:String)=Dns.SYSTEM.lookup(hostname).also{addresses->if(originPolicy!=null&&addresses.any{it.isAnyLocalAddress||it.isLoopbackAddress||it.isSiteLocalAddress||it.isLinkLocalAddress||it.isMulticastAddress||it.address.size==16&&(it.address[0].toInt()and 0xfe)==0xfc})throw IOException("Yerel ağ adresine paket isteği reddedildi")}})
@@ -53,7 +53,7 @@ class ProviderNetwork(context: Context,private val originPolicy:((HttpUrl)->Unit
                 while(cookies.size>64) cookies.removeAt(0)
             }
             override fun loadForRequest(url:HttpUrl):List<Cookie> = synchronized(cookies) { cookies.filter { it.expiresAt>System.currentTimeMillis() && it.matches(url) } }
-        })).build()
+        })).build(),purpose)
     private val categoryClient by lazy {
         client.newBuilder().followRedirects(false).followSslRedirects(false).addInterceptor{chain->
             var request=chain.request()

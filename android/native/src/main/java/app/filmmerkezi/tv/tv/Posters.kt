@@ -36,7 +36,7 @@ internal object Posters {
             .setDiskCache(InternalCacheDiskCacheFactory(context.applicationContext,"tv-posters",24L*1024*1024))
             .setDefaultRequestOptions(RequestOptions().format(DecodeFormat.PREFER_RGB_565).disallowHardwareConfig().dontAnimate()))
         val dispatch=Dispatcher().apply{maxRequests=2;maxRequestsPerHost=2}
-        val client=services.network.client.newBuilder().dispatcher(dispatch).connectionPool(ConnectionPool(2,30,TimeUnit.SECONDS))
+        val client=app.filmmerkezi.tv.NetworkPermissionGate.client(services.network.client,"image").newBuilder().dispatcher(dispatch).connectionPool(ConnectionPool(2,30,TimeUnit.SECONDS))
             .callTimeout(10,TimeUnit.SECONDS).build()
         val glide=Glide.get(context)
         glide.registry.replace(GlideUrl::class.java,InputStream::class.java,OkHttpUrlLoader.Factory(client))
@@ -52,35 +52,45 @@ internal object Posters {
             val site=Sites.get(candidate.ref.siteId)
             GlideUrl(app.filmmerkezi.tv.core.SiteAddresses.rebase(it,site),LazyHeaders.Builder().addHeader("Referer",site.base+"/").build())
         }
+        val primary=model(card)
+        val alternate=card?.let{current->alternatives.firstOrNull{it.ref.id!=current.ref.id&&it.ref.kind==current.ref.kind&&
+            it.poster.startsWith("https://")&&it.poster!=current.poster&&ContentIdentity.equivalent(current,it)}?.let(::model)}
+        // Empty art is a local view state, not an image request. In particular do not
+        // allocate a Glide target/request on every attach of a logo-only card.
+        if(primary==null&&alternate==null){clear(view,width,height);return}
         val logo=placeholder(view,width,height)
         val manager=Glide.with(view)
         fun request(url:GlideUrl?)=manager.asBitmap().load(url).override(width,height).centerCrop()
             .format(DecodeFormat.PREFER_RGB_565).disallowHardwareConfig()
             .diskCacheStrategy(DiskCacheStrategy.RESOURCE).dontAnimate()
             .placeholder(logo).error(logo).fallback(logo)
-        val primary=model(card)
-        val alternate=card?.let{current->alternatives.firstOrNull{it.ref.id!=current.ref.id&&it.ref.kind==current.ref.kind&&
-            it.poster.startsWith("https://")&&it.poster!=current.poster&&ContentIdentity.equivalent(current,it)}?.let(::model)}
         val load=request(primary?:alternate)
         if(primary!=null&&alternate!=null)load.error(request(alternate))
         load.into(view)
     }
+    private class Logo(val artWidth:Int,val artHeight:Int,logo:android.graphics.drawable.Drawable):LayerDrawable(arrayOf(ColorDrawable(0xFF1D2B3D.toInt()),logo)){
+        override fun getIntrinsicWidth()=-1
+        override fun getIntrinsicHeight()=-1
+    }
     private fun placeholder(view:ImageView,width:Int,height:Int):LayerDrawable {
+        (view.drawable as? Logo)?.takeIf{it.artWidth==width&&it.artHeight==height}?.let{return it}
         val logo=checkNotNull(view.context.getDrawable(R.drawable.classic_logo))
         val size=(minOf(width,height)*0.40f).toInt().coerceAtLeast(1)
-        return object:LayerDrawable(arrayOf(ColorDrawable(0xFF1D2B3D.toInt()),logo)){
-            override fun getIntrinsicWidth()=-1
-            override fun getIntrinsicHeight()=-1
-        }.apply{
+        return Logo(width,height,logo).apply{
             setLayerSize(1,size,size)
             setLayerGravity(1,Gravity.CENTER)
         }
     }
     // RecyclerView may unbind after Activity.onDestroy; use the application manager.
     // Glide.clear locates the request's owning manager even when it is another one.
-    fun clear(view:ImageView){
-        Glide.with(view.context.applicationContext).clear(view)
-        view.setImageDrawable(placeholder(view,view.width.takeIf{it>0}?:view.dp(123),view.height.takeIf{it>0}?:view.dp(152)))
+    fun clear(view:ImageView)=clear(view,view.width.takeIf{it>0}?:view.dp(123),view.height.takeIf{it>0}?:view.dp(152))
+    private fun clear(view:ImageView,width:Int,height:Int){
+        // Glide stores its target in its reserved keyed tag. Avoid creating a
+        // RequestManager just to clear a view which has never requested media.
+        if(view.getTag(com.bumptech.glide.R.id.glide_custom_view_target_tag)!=null)
+            Glide.with(view.context.applicationContext).clear(view)
+        val logo=placeholder(view,width,height)
+        if(view.drawable!==logo)view.setImageDrawable(logo)
     }
     fun trim(context:Context,level:Int){if(initialized){
         if(level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW||

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.first
 
 internal class CatalogVisit(@Volatile var visible:Boolean,val refresh:Boolean=false,@Volatile var priority:Int=1):AbstractCoroutineContextElement(Key){
     internal var lastGrant=0L
+    @Volatile internal var validUntil=Long.MAX_VALUE
     companion object Key:CoroutineContext.Key<CatalogVisit>
 }
 

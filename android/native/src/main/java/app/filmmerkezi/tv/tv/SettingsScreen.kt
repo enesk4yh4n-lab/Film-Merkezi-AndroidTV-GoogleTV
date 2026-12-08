@@ -145,13 +145,13 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
                 row("suggestions",R.string.setup_search_suggestions,on(v.searchSuggestions)){update{it.copy(searchSuggestions=!it.searchSuggestions)}}
                 if(v.searchSuggestions){
                     val sites=v.installedSites().filter{it.id !in v.disabledCatalog}
-                    row("suggestion-site",R.string.catalog_suggestion_site,sites.firstOrNull{it.id==v.suggestionSite}?.name?:s(R.string.catalog_suggestion_unselected)){
-                        if(sites.isNotEmpty())choose(R.string.catalog_suggestion_site,sites.map{it.name},sites.indexOfFirst{it.id==v.suggestionSite}){i->update{it.copy(suggestionSite=sites[i].id)}}
+                    row("suggestion-site",R.string.catalog_suggestion_site,sites.firstOrNull{it.id==v.suggestionSite}?.let{catalogPluginCode(it.id)}?:s(R.string.catalog_suggestion_unselected)){
+                        if(sites.isNotEmpty())choose(R.string.catalog_suggestion_site,sites.map{catalogPluginCode(it.id)},sites.indexOfFirst{it.id==v.suggestionSite}){i->update{it.copy(suggestionSite=sites[i].id)}}
                     }
                 }
                 row("following",R.string.fm_following){(activity as TvActivity).openFollowing()}
                 row("site-management",R.string.site_manager_title,help=s(R.string.site_manager_help)){manageSites()}
-                v.installedSites().forEach{site->val id=site.id;rows.add(Row("site:$id",site.name,context.getString(R.string.settings_site_state,on(id !in v.disabledCatalog),on(v.sourceAllowed(id)))){site(id)})}
+                v.installedSites().forEach{site->val id=site.id;rows.add(Row("site:$id",catalogPluginCode(id),context.getString(R.string.settings_site_state,on(id !in v.disabledCatalog),on(v.sourceAllowed(id)))){site(id)})}
             }
             "about"->{
                 row("transfer",R.string.transfer_title,help=s(R.string.transfer_help)){(activity as TvActivity).openDataTransfer()}
@@ -259,7 +259,7 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
         choose(title,codes.map(::languageName),codes.indexOf(current)){i->save(codes[i])}
     }
     private fun site(id:String){val v=repository.value;val labels=listOf(s(R.string.settings_site_catalog)+": "+on(id !in v.disabledCatalog),s(R.string.settings_site_sources)+": "+on(v.sourceAllowed(id)),s(R.string.settings_up),s(R.string.settings_down))
-        dialog=ClassicDialog.Builder(activity).setTitle(Sites.get(id).name).setItems(labels.toTypedArray()){_,i->update{old->when(i){
+        dialog=ClassicDialog.Builder(activity).setTitle(catalogPluginCode(id)).setItems(labels.toTypedArray()){_,i->update{old->when(i){
             0->old.copy(disabledCatalog=if(id in old.disabledCatalog)old.disabledCatalog-id else old.disabledCatalog+id)
             1->old.copy(disabledSources=if(id in old.disabledSources)old.disabledSources-id else old.disabledSources+id)
             else->{val visible=old.installedSites().map{it.id};val at=visible.indexOf(id);if(at<0)old else{
@@ -276,7 +276,7 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
             return
         }
         dialog=ClassicDialog.Builder(activity).setTitle(R.string.site_manager_title)
-            .setItems(sites.map{it.name+"\n"+it.base}.toTypedArray()){_,i->editSite(sites[i].id)}.setNegativeButton(R.string.tv_back,null).show()
+            .setItems(sites.map{catalogPluginCode(it.id)}.toTypedArray()){_,i->editSite(sites[i].id)}.setNegativeButton(R.string.tv_back,null).show()
     }
     private fun editSite(id:String){
         val current=Sites.get(id);val original=Sites.default(id)
@@ -288,7 +288,7 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
                 setTextColor(ClassicUi.foreground);setTextSize(14f);setPadding(u(10f),u(6f),u(10f),u(6f));background=ClassicUi.focus(context);contentDescription=s(label)
                 content.addView(this,LayoutParams(-1,u(40f)).apply{bottomMargin=u(10f)})}
         }
-        val name=field(R.string.site_manager_name,current.name,"site-manager-name")
+        val name=field(R.string.site_manager_name,catalogPluginCode(id),"site-manager-name").apply{isEnabled=false;isFocusable=false}
         val address=field(R.string.site_manager_address,current.base,"site-manager-address",true)
         val status=ClassicUi.text(context,s(R.string.site_manager_help),11f,ClassicUi.muted).apply{tag="site-manager-status"}
         val actions=LinearLayout(context)
@@ -302,7 +302,7 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
                 catch(e:CancellationException){throw e}catch(e:Exception){if(active&&window.isShowing&&revision==version)status.text=context.getString(R.string.site_manager_test_failed,e.message.orEmpty())}}
         }.apply{tag="site-manager-test"}
         val reset=ClassicUi.button(activity,s(R.string.site_manager_default)){
-            check?.cancel();revision++;name.setText(original.name);address.setText(original.base);status.text=s(R.string.site_manager_pending)
+            check?.cancel();revision++;name.setText(catalogPluginCode(id));address.setText(original.base);status.text=s(R.string.site_manager_pending)
         }.apply{tag="site-manager-reset"}
         actions.addView(test,LayoutParams(0,u(38f),1f).apply{marginEnd=u(8f)});actions.addView(reset,LayoutParams(0,u(38f),1f))
         content.addView(actions);content.addView(status,LayoutParams(-1,-2).apply{topMargin=u(8f)})
@@ -312,19 +312,19 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
             override fun afterTextChanged(s:android.text.Editable?){}
         }
         name.addTextChangedListener(watcher);address.addTextChangedListener(watcher)
-        window=ClassicDialog.Builder(activity).setTitle(current.name).setView(content).setPositiveButton(R.string.settings_apply,null)
+        window=ClassicDialog.Builder(activity).setTitle(catalogPluginCode(id)).setView(content).setPositiveButton(R.string.settings_apply,null)
             .setNegativeButton(R.string.tv_cancel){_,_->manageSites()}.show();dialog=window
         window.setOnCancelListener{if(!saving)manageSites()}
         window.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener{
             if(saving)return@setOnClickListener
-            val updated=try{SiteAddresses.change(repository.value.siteAddresses,id,address.text.toString(),name.text.toString())}catch(e:IllegalArgumentException){status.text=e.message;return@setOnClickListener}
+            val updated=try{SiteAddresses.change(repository.value.siteAddresses,id,address.text.toString(),current.name)}catch(e:IllegalArgumentException){status.text=e.message;return@setOnClickListener}
             check?.cancel();saving=true;window.setCancelable(false);name.isEnabled=false;address.isEnabled=false;test.isEnabled=false;reset.isEnabled=false
             window.getButton(android.content.DialogInterface.BUTTON_POSITIVE).isEnabled=false
             task=scope.launch{try{
                 repository.update{it.copy(siteAddresses=updated)}
                 if(active){window.dismiss();manageSites()}
             }catch(e:CancellationException){throw e}catch(_:Exception){if(active&&window.isShowing){status.text=s(R.string.settings_saved_error)}}
-                finally{saving=false;window.setCancelable(true);name.isEnabled=true;address.isEnabled=true;test.isEnabled=true;reset.isEnabled=true;window.getButton(android.content.DialogInterface.BUTTON_POSITIVE).isEnabled=true}}
+                finally{saving=false;window.setCancelable(true);name.isEnabled=false;address.isEnabled=true;test.isEnabled=true;reset.isEnabled=true;window.getButton(android.content.DialogInterface.BUTTON_POSITIVE).isEnabled=true}}
         }
         window.setOnDismissListener{check?.cancel();revision++;if(active)post{options.findViewWithTag<View>("setting:site-management")?.requestFocus()}}
     }

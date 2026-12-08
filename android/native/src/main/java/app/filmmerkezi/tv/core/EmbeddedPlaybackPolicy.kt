@@ -10,6 +10,7 @@ internal data class EmbeddedPlaybackPolicy private constructor(
     private val mediaOrigins: List<MediaOrigin>,
     private val mediaPathPrefix: String,
     val playlistQuery: String?,
+    val commonNetwork: Boolean = false,
 ) {
     private data class MediaOrigin(val host: String, val wildcard: Boolean)
 
@@ -18,7 +19,7 @@ internal data class EmbeddedPlaybackPolicy private constructor(
         val relativePath = path.removePrefix(mediaPathPrefix)
         if (!mediaPath.matches(relativePath)) return false
         val host = authority.lowercase(Locale.ROOT)
-        return validHost(host) && mediaOrigins.any { rule ->
+        return validHost(host) && if(commonNetwork) app.filmmerkezi.tv.NetworkPermissionGate.allows("$scheme://$authority$path","media") else mediaOrigins.any { rule ->
             if (rule.wildcard) host.endsWith(".${rule.host}") else host == rule.host
         }
     }
@@ -52,10 +53,12 @@ internal data class EmbeddedPlaybackPolicy private constructor(
             if (!site.has("embeddedPlayback")) return null
             val origin = parseOrigin(site.get("browserPlaybackOrigin"), allowWildcard = false)
             val value = site.getJSONObject("embeddedPlayback")
-            require(value.keys().asSequence().all { it in setOf("profile", "mediaOrigins", "mediaPathPrefix", "playlistQuery") })
+            require(value.keys().asSequence().all { it in setOf("profile", "mediaOrigins", "mediaPathPrefix", "playlistQuery", "commonNetwork") })
             require(value.get("profile") == "jwplayer-hls-v1") { "Gömülü oynatıcı profili desteklenmiyor" }
-            val array = value.getJSONArray("mediaOrigins")
-            require(array.length() in 1..8)
+            val common=value.optBoolean("commonNetwork",false)
+            require(!common||!value.has("mediaOrigins"))
+            val array = if(common)org.json.JSONArray()else value.getJSONArray("mediaOrigins")
+            require(common||array.length() in 1..8)
             val media = (0 until array.length()).map { parseOrigin(array.get(it), allowWildcard = true) }
             require(media.distinct().size == media.size)
             val path = value.get("mediaPathPrefix")
@@ -65,7 +68,7 @@ internal data class EmbeddedPlaybackPolicy private constructor(
                 require(name is String && queryName.matches(name))
                 name
             } else null
-            return EmbeddedPlaybackPolicy("https://${origin.host}", media, path, query)
+            return EmbeddedPlaybackPolicy("https://${origin.host}", media, path, query,common)
         }
     }
 }

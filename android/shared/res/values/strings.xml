@@ -1,4 +1,5 @@
 <resources>
+    <string name="player_waiting_sources">Mevcut kaynaklar açılamadı. Diğer kaynaklar aranıyor…</string>
     <string name="player_refreshing">%1$s bağlantısı yenileniyor…</string>
     <string name="app_name">Film Merkezi — Deneme</string>
     <string name="search">Ara</string>

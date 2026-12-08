@@ -22,17 +22,17 @@ internal class UpdateNoticeController(private val activity:Activity,parent:Corou
         }}
         scope.launch{combine(manager.pluginInstall,manager.store.revision){run,_->run}.collectLatest{run->
             installReady=try{!run.busy&&run.failure==null&&withContext(Dispatchers.IO){
-                manager.store.restartRequired||manager.store.snapshot().has("pending")||
-                    manager.store.hasInstallJob&&PackageInstaller(manager).jobSummary().complete
+                manager.pluginRestartState()==PluginRestartState.READY
             }}catch(e:CancellationException){throw e}catch(e:Exception){manager.recordIssue(e);false}
         }}
         scope.launch{while(isActive){delay(1000)
             if(canShow()&&popup?.showing!=true&&restartDialog?.isShowing!=true&&installReady&&!manager.restartPromptShown){
+                if(withContext(Dispatchers.IO){manager.pluginRestartState()!=PluginRestartState.READY}){installReady=false;continue}
                 manager.restartPromptShown=true
                 restartDialog=pluginRestartDialog(activity,restart={scope.launch{
-                    try{manager.applyPreparedPlugins();DistributionRestart.run(activity)}
+                    try{if(manager.applyPreparedPlugins())DistributionRestart.run(activity)}
                     catch(e:CancellationException){throw e}
-                    catch(e:Exception){manager.recordIssue(e);restartDialog=ClassicDialog.Builder(activity)
+                    catch(e:Exception){manager.restartPromptShown=false;manager.recordIssue(e);restartDialog=ClassicDialog.Builder(activity)
                         .setMessage(R.string.updates_operation_failed).setPositiveButton(android.R.string.ok,null).show()}
                 }}).show()
                 continue

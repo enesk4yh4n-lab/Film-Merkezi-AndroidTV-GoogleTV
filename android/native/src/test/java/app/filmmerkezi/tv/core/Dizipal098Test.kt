@@ -69,6 +69,26 @@ class Dizipal098Test {
             try{StreamCore.parse(bad,page);fail("Invalid configuration accepted")}catch(e:DataFailure){assertEquals(FailureKind.PARSE,e.kind)}
         }
     }
+    @Test fun streamcoreReadsPlayerBootWithTheSameStreamIdentityChecks() {
+        val page="https://streamcorecdn.com/dizi/94997/1/3"
+        val body="""
+            <video id="main-video"></video>
+            <script>const src = "https://wrong.invalid/advert.m3u8";</script>
+            <script>
+            window.PLAYER_BOOT = {
+              videoId: 2718,
+              tracksData: {subtitles:[{url:"tracks/sub_1/subtitles.vtt",name:"Türkçe",lang:"tur"}]},
+              src: "/play.m3u8?id=2718&m=master&token=fixture&expires=12345"
+            };
+            </script>
+        """.trimIndent()
+        val config=StreamCore.parse(body,page)
+        assertEquals("2718",config.url.toHttpUrl().queryParameter("id"))
+        assertEquals("tur",config.subtitles.single().language)
+        assertEquals("tracks/sub_1/subtitles.vtt",config.subtitles.single().url.toHttpUrl().queryParameter("p"))
+        val error=assertThrows(DataFailure::class.java){StreamCore.parse(body.replace("videoId: 2718","videoId: 4"),page)}
+        assertEquals(FailureKind.PARSE,error.kind)
+    }
     @Test fun providerUsesRealSearchApiAndKeepsPaginationOnOwnHost()=runBlocking{
         val calls=mutableListOf<WebRequest>();val transport=object:WebTransport{override suspend fun request(request:WebRequest):WebResponse{calls.add(request);return WebResponse(request.url,fixture(if(request.url.contains("/api/"))"search.json"else"series-list.html"))}}
         val provider=NativeSiteProvider(site,transport,Dispatchers.Default)

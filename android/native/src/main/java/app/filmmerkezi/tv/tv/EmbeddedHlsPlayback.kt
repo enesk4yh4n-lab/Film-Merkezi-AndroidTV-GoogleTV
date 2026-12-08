@@ -1,6 +1,7 @@
 package app.filmmerkezi.tv.tv
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.net.Uri
 import android.view.Gravity
 import android.webkit.RenderProcessGoneDetail
@@ -45,17 +46,21 @@ internal object EmbeddedHlsPlayback {
         trusted(uri, "code.jquery.com") -> uri.encodedPath == "/jquery-3.7.1.min.js"
         trusted(uri, "cdnjs.cloudflare.com") -> uri.encodedPath == "/ajax/libs/crypto-js/4.2.0/crypto-js.min.js"
         trusted(uri, "ssl.p.jwpcdn.com") -> playerComponent.matches(uri.lastPathSegment.orEmpty())
+        policy.commonNetwork -> listOf("player","script","api").any { app.filmmerkezi.tv.NetworkPermissionGate.allows(uri.toString(),it) }
         else -> false
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    suspend fun resolve(host: FrameLayout, option: SourceOption, policy: EmbeddedPlaybackPolicy): ResolvedSource? {
+    suspend fun resolve(host: FrameLayout, option: SourceOption, policy: EmbeddedPlaybackPolicy,
+        timeoutMs:Long=25_000,
+        createView:(Context)->WebView={WebView(it)}): ResolvedSource? {
         val page = Uri.parse(option.url)
         require(accepts(policy.origin, page))
+        if(policy.commonNetwork)app.filmmerkezi.tv.NetworkPermissionGate.requireAllowed(page.toString(),"player")
         val play = playScript(policy.origin, page.encodedPath.orEmpty())
         val found = CompletableDeferred<Uri?>()
         val context = host.context
-        val view = WebView(context)
+        val view = createView(context)
         val cover = FrameLayout(context)
         val loading = ClassicUi.text(context, context.getString(R.string.tv_embedded_preparing), 19f).apply {
             gravity = Gravity.CENTER
@@ -103,6 +108,8 @@ internal object EmbeddedHlsPlayback {
 
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val address = request.url
+                    if(policy.commonNetwork&&!listOf("player","script","api","media").any{app.filmmerkezi.tv.NetworkPermissionGate.allows(address.toString(),it)})
+                        return WebResourceResponse("text/plain","UTF-8",403,"Blocked",emptyMap(),ByteArrayInputStream(byteArrayOf()))
                     if (!(if (request.isForMainFrame) address == page else permits(policy, address, page))) {
                         return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(byteArrayOf()))
                     }
@@ -116,15 +123,20 @@ internal object EmbeddedHlsPlayback {
             loading.requestFocus()
             view.loadUrl(option.url)
             view.post(poll)
-            return withTimeoutOrNull(25_000) { found.await() }?.let {
+            return withTimeoutOrNull(timeoutMs) { found.await() }?.let {
                 ResolvedSource(option.id, option.label, it.toString(), StreamType.HLS)
             }
         } finally {
             found.cancel()
             view.removeCallbacks(poll)
-            if (!rendererGone) view.stopLoading()
+            if (!rendererGone) {
+                view.stopLoading()
+                view.onPause()
+                view.webViewClient=WebViewClient()
+            }
             cover.removeView(view)
             host.removeView(cover)
+            view.removeAllViews()
             view.destroy()
         }
     }

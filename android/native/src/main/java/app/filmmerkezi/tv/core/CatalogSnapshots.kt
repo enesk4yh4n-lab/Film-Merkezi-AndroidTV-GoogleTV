@@ -15,7 +15,7 @@ class CatalogSnapshots(private val directory:File,private val legacyDirectory:Fi
 
     private fun file(key:String)=AtomicFile(File(legacyDirectory,"$key.json"))
     private fun files()=legacyDirectory.listFiles{_,name->name.endsWith(".json")}.orEmpty()
-    internal data class SavedProvider(val page:CatalogPage,val fresh:Boolean)
+    internal data class SavedProvider(val page:CatalogPage,val fresh:Boolean,val savedAt:Long)
     private val providers get()=File(directory,"providers")
     private fun providerFile(key:String)=AtomicFile(File(providers,"$key.json"))
     private val pauses get()=AtomicFile(File(directory,"availability.state"))
@@ -54,7 +54,7 @@ class CatalogSnapshots(private val directory:File,private val legacyDirectory:Fi
                 val value=PluginWire.page(doc.getJSONObject("page"))
                 require(value.cards.size<=PROVIDER_CARDS&&value.cards.all{it.ref.siteId==id&&it.seriesRef?.siteId?.let{site->site==id}!=false})
                 require(value.next?.siteId?.let{it==id}!=false&&value.coverage?.siteId?.let{it==id}!=false)
-                id to SavedProvider(value,age<FRESH_AGE)
+                id to SavedProvider(value,CatalogCachePolicy.fresh(doc.getLong("savedAt"),now()),doc.getLong("savedAt"))
             }.getOrNull()
         }.toMap()}
     }
@@ -126,7 +126,6 @@ class CatalogSnapshots(private val directory:File,private val legacyDirectory:Fi
         private const val PROVIDER_BYTES=128*1024
         private const val PROVIDER_FILES=144
         private const val PROVIDER_TOTAL=8*1024*1024L
-        private const val FRESH_AGE=15*60*1000L
         private const val PROVIDER_AGE=7*24*60*60*1000L
     }
 }

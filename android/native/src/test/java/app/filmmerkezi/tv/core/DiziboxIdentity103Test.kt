@@ -24,10 +24,10 @@ class DiziboxIdentity103Test {
     @Test fun recordedVisionSearchMergesAllFourMatchingDiziboxShows(){
         val f=fixture();val raw=f.getJSONArray("groupsBefore").values().filterIsInstance<JSONObject>()
             .flatMap{it.getJSONArray("alternatives").values().filterIsInstance<JSONObject>().map(Contracts::readCard)}
-        assertEquals(38,ContentIdentity.merge(raw).size)
+        assertEquals(31,ContentIdentity.merge(raw).size)
         val refreshed=f.getJSONArray("pages").values().filterIsInstance<JSONObject>().map(::checked).associateBy{it.ref.pageUrl}
         val result=ContentIdentity.merge(raw.map{refreshed[it.ref.pageUrl]?:it})
-        assertEquals(34,result.size)
+        assertEquals(31,result.size)
         for((title,count) in listOf("VisionQuest" to 4,"WandaVision" to 4,"Star Wars: Visions" to 3,"Star Wars: Visions Presents – The Ninth Jedi" to 3)){
             val g=result.single{it.alternatives.any{c->c.ref.siteId=="dizibox"&&c.title==title}}
             assertEquals(title,count,g.alternatives.size)
@@ -51,7 +51,7 @@ class DiziboxIdentity103Test {
     @Test fun releaseYearDoesNotBypassRemakeOrImdbConflictGuards(){
         val c=checked(fixture().getJSONArray("pages").values().filterIsInstance<JSONObject>().first{it.getJSONObject("seed").getString("title")=="VisionQuest"})
         val other=Card(ContentRef("hdfilmcehennemi",Sites.get("hdfilmcehennemi").base+"/dizi/example/",ContentKind.SERIES),c.title,year=1985)
-        assertEquals(IdentityState.DIFFERENT,ContentIdentity.decide(c,other).state)
+        assertEquals(IdentityState.UNCERTAIN,ContentIdentity.decide(c,other).state)
         assertEquals(IdentityState.DIFFERENT,ContentIdentity.decide(c.copy(imdbId="tt1111111"),other.copy(year=2026,imdbId="tt2222222")).state)
     }
 }

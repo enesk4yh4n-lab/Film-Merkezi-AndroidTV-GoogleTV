@@ -76,7 +76,7 @@ internal class TvServices private constructor(context:Context):TvData {
         networkAvailable={connectivity?.activeNetwork!=null})
     private val discovery=AlternativeDiscovery(repository,works){settings.value.installedSites().map{it.id}.filter{settings.value.sourceAllowed(it)}}
     private val pools=SourcePoolService(repository,works,discovery,{settings.value.sourceAllowed(it)},{settings.value.hideAdult})
-    val resolver=SourceResolver(network)
+    val resolver by lazy{SourceResolver(network)}
     private val library=LibraryStore(context)
     private val seriesTracking=SeriesTrackingStore(context)
     private val playbackOverrides=app.filmmerkezi.tv.settings.PlaybackOverridesStore(context)
@@ -119,7 +119,11 @@ internal class TvServices private constructor(context:Context):TvData {
         FilterOptions(options.flatMap{it.values.keys}.distinct().associateWith{key->options.flatMap{it.values[key].orEmpty()}.distinctBy{if(key=="genre")GenreKey.key(it.label)else TextKey.fold(it.label)}})
     }
     private suspend fun checkVisible(card:Card){if(settings.value.hideAdult&&(AdultContent.blocked(works.item(card))||card.seriesIdentity.isNotBlank()&&works.cached(card.seriesIdentity)?.let(AdultContent::blocked)==true))throw DataFailure(FailureKind.ACCESS,"Bu içerik yetişkin filtresiyle gizleniyor","adult-filter")}
-    override suspend fun detail(card:Card):Detail {val d=repository.detail(card);checkVisible(d.card);return d}
+    override suspend fun detail(card:Card):Detail {
+        checkVisible(card)
+        val d=if(settings.value.merge&&settings.value.crossSiteSources)repository.availableDetail(card)else repository.detail(card)
+        checkVisible(d.card);return d
+    }
     override suspend fun episodes(card:Card):List<Episode> = episodeCatalog(card).episodes
     override suspend fun episodeCatalog(card:Card):SeriesEpisodes{checkVisible(card);val c=card.copy(workId=works.item(card).identity);val result=repository.episodeCatalog(c);seriesTracking.observe(c,result.episodes,result.complete);return result}
     override suspend fun tracking(card:Card):SeriesTracking{playbackLedger.recover();return seriesTracking.state(works.item(card).card)}
@@ -214,7 +218,7 @@ object TvPolicy {
         val seconds=m.groupValues[3].toLongOrNull()?:0
         return (h*60+min+seconds/60).takeIf{it>0}
     }
-    const val CATALOG_BATCH=18
+    const val CATALOG_BATCH=20
     const val ROW_CARDS=CATALOG_BATCH
     const val GRID_CARDS=120
     const val EPISODE_PAGE=24

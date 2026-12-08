@@ -27,6 +27,7 @@ object PackageSets {
     }
     internal fun registerSites(state:JSONObject,modules:Map<String,UpdateProtocol.Module>){
         val active=activeModules(state,modules)
+        CommonPolicyRuntime.register(state,active)
         val metadata=active.mapNotNull{m->m.site?.let{
             val browserOrigin=it.optString("browserPlaybackOrigin").takeIf(String::isNotEmpty)?.trimEnd('/')
             it.getString("id") to CatalogPluginMetadata(m.id+"@"+m.version+":"+m.hash,CatalogSection.fromManifest(it),m.id,browserOrigin,m.embeddedPlayback)
@@ -43,12 +44,17 @@ object PackageSets {
     }
     fun validate(state:JSONObject, set:JSONObject, appCode:Int, api:Int):Map<String,UpdateProtocol.Module> {
         require(set.length()<=64){"64 kurulu paket sınırı"}
+        val policyRevisions=mutableMapOf<String,Long>()
         val modules=set.keys().asSequence().associateWith { key ->
             val record=set.getJSONObject(key)
             val repo=state.getJSONObject("repositories").getJSONObject(record.getString("repo"))
             val raw=record.getString("manifest").toByteArray(Charsets.UTF_8)
             UpdateProtocol.verify(raw,record.getString("signature"),repo.getString("publicKey"))
             val m=UpdateProtocol.module(raw)
+            if(m.unified){
+                val revision=policyRevisions.getOrPut(record.getString("repo")){CommonPolicyRuntime.policy(repo).revision}
+                require(revision>=m.minPolicy){"Eklenti için ortak CDN listesini güncelleyin"}
+            }
             require(key==repo.getString("fingerprint")+"/"+m.id && m.hash==record.getString("artifact")){"Kurulu paket kimliği uyuşmuyor"}
             require(m.minApp<=appCode&&m.minSdk<=api){"${m.name} için daha yeni uygulama/Android gerekiyor"}
             m

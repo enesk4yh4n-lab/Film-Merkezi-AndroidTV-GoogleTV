@@ -20,7 +20,18 @@
     <string name="hub_update_all">Eklentileri güncelle</string>
     <string name="hub_finish_install">Kurulumu tamamla</string>
     <string name="hub_install_title">Eklentileri kur</string>
-    <string name="hub_install_help">Gerekli çözümleyiciler otomatik kurulur. İşlem tamamlanınca uygulama yeniden açılır.</string>
+    <string name="hub_install_help">Her eklenti katalog ve oynatma kaynaklarını tek pakette içerir. İşlem tamamlanınca uygulama yeniden açılır.</string>
+    <string name="hub_network_policy">Ortak CDN listesi</string>
+    <string name="hub_policy_none">Henüz ortak liste yok. Uyumlu bir eklenti deposu ekleyin.</string>
+    <string name="hub_policy_cached">Kayıtlı liste kullanılıyor</string>
+    <string name="hub_policy_checking">Liste kontrol ediliyor…</string>
+    <string name="hub_policy_current">Liste güncel</string>
+    <string name="hub_policy_updated">Liste güncellendi; hemen kullanıma hazır</string>
+    <string name="hub_policy_failed">Kontrol edilemedi; kayıtlı liste korunuyor</string>
+    <string name="hub_policy_cancelled">Kontrol iptal edildi; kayıtlı liste korunuyor</string>
+    <string name="hub_policy_details">Revizyon %1$s · %2$d izin kuralı</string>
+    <string name="hub_policy_retry">Tekrar dene</string>
+    <string name="hub_repository_errors_short">%1$d depoda bağlantı sorunu</string>
     <string name="hub_confirm_install">Yükle</string>
     <string name="hub_restart_help">Eklentiler doğrulandı. Yeni eklentileri kullanmak için kurulumu tamamlayıp uygulamayı yeniden açın.</string>
     <string name="hub_update_application">Güncelle</string>
@@ -43,4 +54,7 @@
     <string name="hub_notice_later">Daha sonra</string>
     <string name="hub_notice_later_help">Daha sonra: aynı bildirim 24 saat ertelenir.</string>
     <string name="hub_notice_save_error">Bildirim tercihi kaydedilemedi. Tekrar deneyin; Geri ile bu oturum için kapatabilirsiniz.</string>
+    <string name="updates_boot_verifying">Eklentiler doğrulanıyor</string>
+    <string name="updates_boot_verifying_help">Yeniden açılış tamamlandı. Eklentilerin çalışması kontrol ediliyor; tekrar başlatmanız gerekmiyor.</string>
+    <string name="apk_download_restarted">Sunucu kaldığı yerden indirmeyi desteklemedi; indirme baştan başladı.</string>
 </resources>

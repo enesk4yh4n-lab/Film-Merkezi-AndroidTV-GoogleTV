@@ -33,10 +33,22 @@ internal object PlaybackHttpPolicy {
         val explicit=(cookieKey?.let{extra?.optString(it)}?:source.optString("cookie")).orEmpty().takeIf{it.isNotBlank()&&it!="null"}
         // BridgeInterceptor would otherwise replace an explicit source Cookie with its jar.
         val mediaBase=mediaTransport(source,base,android.os.Build.VERSION.SDK_INT,Runtime.getRuntime().maxMemory())
-        val transport=if(explicit==null){if((source.optJSONArray("sessionCookies")?.length()?:0)>0)mediaBase.newBuilder().cookieJar(SessionCookies(source)).build()else mediaBase}else mediaBase.newBuilder().cookieJar(object:CookieJar{
+        val scopedTransport=if(explicit==null){if((source.optJSONArray("sessionCookies")?.length()?:0)>0)mediaBase.newBuilder().cookieJar(SessionCookies(source)).build()else mediaBase}else mediaBase.newBuilder().cookieJar(object:CookieJar{
             override fun loadForRequest(url:HttpUrl)=emptyList<Cookie>()
             override fun saveFromResponse(url:HttpUrl,cookies:List<Cookie>){base.cookieJar.saveFromResponse(url,cookies)}
         }).build()
+        val sourceHost=source.optString("url").toHttpUrlOrNull()?.host
+        val authorization=extra?.keys()?.asSequence()?.firstOrNull{it.equals("Authorization",true)}?.let{extra.optString(it)}
+        fun scoped(request:okhttp3.Request):okhttp3.Request {
+            if(NetworkPermissionGate.checker==null||request.url.host==sourceHost)return request
+            return request.newBuilder().apply{
+                if(explicit!=null&&request.header("Cookie")==explicit)removeHeader("Cookie")
+                if(authorization!=null&&request.header("Authorization")==authorization)removeHeader("Authorization")
+            }.build()
+        }
+        val transport=scopedTransport.newBuilder()
+            .apply{interceptors().add(0,okhttp3.Interceptor{chain->chain.proceed(scoped(chain.request()))})}
+            .addNetworkInterceptor{chain->chain.proceed(scoped(chain.request()))}.build()
         val requirements=source.optJSONArray("playbackRequirements")
         val declared=requirements?.let{a->(0 until a.length()).any{a.optString(it)=="http-referer-from-subtitles"}}==true
         if (!declared&&!source.optString("id").startsWith("rapidrame-")) return transport

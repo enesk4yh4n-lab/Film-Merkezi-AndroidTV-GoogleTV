@@ -40,7 +40,8 @@ internal class PlaybackSession(
     private val context: Context,
     private val listener: Listener,
     startupTimeoutMs: Long = 20000,
-    stallTimeoutMs: Long = 30000
+    stallTimeoutMs: Long = 30000,
+    private val resolutionTimeoutMs: Long = 45000
 ) : AutoCloseable {
     companion object {
         // TLS close_notify can perform socket I/O, including ConnectionPool.evictAll().
@@ -127,6 +128,12 @@ internal class PlaybackSession(
     private val triedVariants=mutableSetOf<String>()
     private var sourceLookup:SourceLookup?=null
     private var pendingLookup:AutoCloseable?=null
+    private var lookupDeadline:Runnable?=null
+    private fun finishLookup(cancel:Boolean){
+        lookupDeadline?.let(handler::removeCallbacks);lookupDeadline=null
+        val pending=pendingLookup;pendingLookup=null;resolving=false
+        if(cancel)runCatching{pending?.close()}
+    }
     private var resolving=false
     private var client: OkHttpClient? = null
     private var fixtureBase: String? = null
@@ -364,7 +371,7 @@ internal class PlaybackSession(
         mainThread(); val oldBuffer=sessionBuffer;stopPlayback();if(oldBuffer!=configuredSettings.buffer)destroyEngine();sessionBuffer=configuredSettings.buffer
         previousSource=null;currentSourceId=null;clearLoop();setSpeed(1f)
         require(candidates.isNotEmpty()) { "No playback source" }
-        // A bad page must not create an unbounded retry list. Keep all actual alternatives, up to 16.
+        // Bound malformed input without the old 16-source truncation.
         sources = candidates.take(1024).map { JSONObject(it.toString()) }
         sourceStates.clear();triedVariants.clear();originals=sources.map{JSONObject(it.toString())};refreshed.clear();refreshAt.clear();refreshes=0;endedNotified=false
         sourceLookup=lookup;discoveryPending=false;waitingForSources=false
@@ -552,7 +559,7 @@ internal class PlaybackSession(
         sourceState(if(source.optString("url").isBlank())"resolving"else "ready")
         manual.clear();endedNotified=false
         attempt++; val token = attempt
-        pendingLookup?.close();pendingLookup=null;resolving=false
+        finishLookup(cancel=true)
         recovering = false; firstFrame = false; firstFrameMs = null; attemptPrepared=false; attemptStartedMs = SystemClock.elapsedRealtime()
         attemptHadProgress = false; headerVariant = null; httpCode = null; videoCodec = null; videoDecoder = null; videoCapabilityProbe = null
         lastTracks = JSONArray(); guard.reset(SystemClock.elapsedRealtime(), position)
@@ -565,10 +572,10 @@ internal class PlaybackSession(
             if(lookup==null){fail(PlaybackRecovery.Failure.FORMAT,"No source resolver",R.string.player_source_failed);return}
             resolving=true;p.stop();p.clearMediaItems()
             listener.onMessage(R.string.player_preparing,label());event("resolve-selected",source.optString("lazyOptionId"))
-            pendingLookup=lookup.resolve(JSONObject(source.toString())){resolved,error->
+            fun resolved(resolved:JSONObject?,error:Throwable?){
                 handler.post {
-                    if(attempt!=token || suspended || terminal || !active)return@post
-                    pendingLookup=null;resolving=false
+                    if(attempt!=token || suspended || terminal || !active || !resolving)return@post
+                    finishLookup(cancel=false)
                     if(error!=null || resolved==null){fail(PlaybackRecovery.Failure.FORMAT,"Resolve: "+(error?.message?:"No source"),R.string.player_source_failed,
                         explanation=error?.let(listener::describeResolutionError))}
                     else {
@@ -577,6 +584,15 @@ internal class PlaybackSession(
                     }
                 }
             }
+            lookupDeadline=Runnable{
+                if(attempt==token&&!suspended&&!terminal&&active&&resolving){
+                    finishLookup(cancel=true)
+                    fail(PlaybackRecovery.Failure.NETWORK,"Source resolution timed out",R.string.player_source_failed,
+                        explanation=context.getString(R.string.player_failure_timeout))
+                }
+            }.also{handler.postDelayed(it,resolutionTimeoutMs)}
+            try{pendingLookup=lookup.resolve(JSONObject(source.toString()),::resolved)}
+            catch(error:Exception){resolved(null,error)}
             return
         }
         val originalUrl = source.optString("url").toHttpUrlOrNull()
@@ -594,7 +610,7 @@ internal class PlaybackSession(
         }
         val http = PlaybackHttpPolicy.client(source, checkNotNull(client)) { value -> handler.post { if (token == attempt) headerVariant = value } }
             .newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).writeTimeout(12, TimeUnit.SECONDS).callTimeout(0, TimeUnit.MILLISECONDS).build()
-        val ds = OkHttpDataSource.Factory(http).setDefaultRequestProperties(headers)
+        val ds = OkHttpDataSource.Factory(NetworkPermissionGate.client(http,"playback")).setDefaultRequestProperties(headers)
         navigation=PlaybackNavigation.read(source)
         previewFactory=ds
         val factory = DefaultMediaSourceFactory(ds).setLoadErrorHandlingPolicy(PlaybackLoadPolicy())
@@ -704,7 +720,10 @@ internal class PlaybackSession(
                 PlaybackRecovery.Action.RETRY -> { restarts++; loadCurrent(R.string.player_retrying) }
                 PlaybackRecovery.Action.NEXT -> switchAutomatically()
                 PlaybackRecovery.Action.STOP -> {
-                    if(automaticSources&&crossSiteSources&&discoveryPending){waitingForSources=true;parkFailedAttempt();return@post}
+                    if(automaticSources&&crossSiteSources&&discoveryPending){
+                        waitingForSources=true;parkFailedAttempt()
+                        listener.onMessage(R.string.player_waiting_sources,label());return@post
+                    }
                     stopAfterFailure(userMessage)
                 }
             }
@@ -715,7 +734,7 @@ internal class PlaybackSession(
         if (!active) { destroyEngine(); return }
         if (suspended) return
         position=retainedPosition()
-        suspended = true; attempt++; pendingLookup?.close();pendingLookup=null;resolving=false; recovering = false; event("suspend"); finishRebuffer(); destroyEngine()
+        suspended = true; attempt++; finishLookup(cancel=true); recovering = false; event("suspend"); finishRebuffer(); destroyEngine()
     }
     fun resumePlayback() {
         mainThread(); if (!active || !suspended) return
@@ -730,7 +749,7 @@ internal class PlaybackSession(
     fun trimIdle() { mainThread(); if (!active) destroyEngine() }
     fun stopPlayback() {
         navigation=PlaybackNavigation.empty;previewFactory=null;subtitleFiles=emptyMap()
-        mainThread(); attempt++; pendingLookup?.close();pendingLookup=null;resolving=false;sourceLookup=null
+        mainThread(); attempt++; finishLookup(cancel=true);sourceLookup=null
         handler.removeCallbacksAndMessages(null); finishRebuffer()
         player?.stop(); player?.clearMediaItems()
         sources = emptyList()

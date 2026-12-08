@@ -1,0 +1,7 @@
+<resources>
+    <string name="detail_loading_title">İçerik bilgileri hazırlanıyor</string>
+    <string name="detail_loading_hint">Açıklama ve izleme seçenekleri alınıyor. Geri tuşuyla önceki ekrana dönebilirsiniz.</string>
+    <string name="detail_load_failed">İçerik bilgileri alınamadı</string>
+    <string name="detail_load_failed_hint">Site yanıtı tamamlanamadı. Yeniden deneyebilir veya önceki ekrana dönebilirsiniz.</string>
+    <string name="detail_load_http">Site HTTP %1$d yanıtı verdi. Yeniden deneyebilir veya önceki ekrana dönebilirsiniz.</string>
+</resources>

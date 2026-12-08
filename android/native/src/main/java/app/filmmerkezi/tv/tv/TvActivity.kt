@@ -73,6 +73,8 @@ class TvActivity:FragmentActivity() {
     private val feeds=mutableMapOf<TvScreen,UnifiedPage>()
     private val feedLimits=mutableMapOf<Pair<TvScreen,SearchType>,Int>()
     private val firstPages by lazy { CatalogReads(scope) }
+    private val qaCatalogFrame=QaCatalogFrame()
+    private var distributionStartupReady=false
     private val catalogJobs=linkedMapOf<TvScreen,Job>()
     private val catalogVisits=mutableMapOf<TvScreen,CatalogVisit>()
     private val liveFeeds=mutableMapOf<TvScreen,UnifiedPage>()
@@ -159,14 +161,17 @@ class TvActivity:FragmentActivity() {
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        QaCatalogFrame.phase("activity-created")
         if(dataFactoryForTests==null)try{app.filmmerkezi.tv.updates.DataTransferStore(this).applyPending()?.let{Toast.makeText(this,it,Toast.LENGTH_LONG).show()}}catch(e:Exception){Toast.makeText(this,e.message,Toast.LENGTH_LONG).show()}
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         services=TvServices.get(this);data=dataFactoryForTests?.invoke(this)?:services;settings=services.settings;settings.reload()
+        QaCatalogFrame.phase("services-ready")
         scope.launch{try{settings.migrate()}catch(_:Exception){Toast.makeText(this@TvActivity,R.string.settings_saved_error,Toast.LENGTH_LONG).show()}}
         playerPreferences=PlayerPreferences(this)
         catalogPreferences=CatalogPreferences(this)
         Posters.initialize(this,services)
+        QaCatalogFrame.phase("posters-ready")
         host=FrameLayout(this);setContentView(host)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(host){_,insets->
             val visible=insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())
@@ -209,8 +214,14 @@ class TvActivity:FragmentActivity() {
         scope.launch{while(isActive){delay(1000);if(sleepExpired()&&playback.active&&!finishBusy&&!exitOpen)finishForSleep()}}
         if(dataFactoryForTests==null){
             val distribution=app.filmmerkezi.tv.updates.DistributionManager.get(this)
-            scope.launch{while(isActive){if(foreground)distribution.foreground(playback.active||entryBusy||pendingCheckpoint!=null);delay(60000)}}
-            startUpdateNotices()
+            // Let the shell and saved catalog draw before automatic distribution work.
+            // Opening Update Center explicitly still checks immediately.
+            scope.launch{
+                delay(3000)
+                distributionStartupReady=true
+                startUpdateNotices()
+                while(isActive){if(foreground)distribution.foreground(playback.active||entryBusy||pendingCheckpoint!=null);delay(60000)}
+            }
         }
         scope.launch{var previous=settings.value;settings.changes.collect{v->
             if(v.showPosters!=previous.showPosters&&!playback.active){
@@ -236,6 +247,7 @@ class TvActivity:FragmentActivity() {
         return scope.launch{try{block(token);if(active(token)&&data.storageWarning)status.setText(R.string.tv_storage_damaged)}
             catch(e:CancellationException){throw e}catch(e:Exception){if(active(token)){if((e as? DataFailure)?.stage=="adult-filter"){
                 status.setText(R.string.settings_filtered);grid?.show(listOf(statusTile(R.string.settings_filtered,"settings")))
+            }else if(current.screen==TvScreen.DETAIL){showDetailStatus(e)
             }else if((e as? DataFailure)?.stage=="plugin"){
                 status.text=e.message
                 if(grid!=null)grid?.show(listOf(TvTile("status:updates",e.message.orEmpty(),action="updates")))
@@ -368,6 +380,7 @@ class TvActivity:FragmentActivity() {
     private fun rowsContainer(compact:Boolean=false):TvRowsFragment {
         body.addView(FrameLayout(this).apply{id=R.id.tv_content},LinearLayout.LayoutParams(-1,0,1f))
         return TvRowsFragment().also{f->
+            if(!compact){preparePosterPools();f.reuse=posterShelfPool}
             f.arguments=Bundle().apply{putBoolean("compact",compact)}
             rows=f;f.click=::tileClick
             f.selection={row,tile->focuses[current.screen]=row to tile.key
@@ -380,14 +393,25 @@ class TvActivity:FragmentActivity() {
     private fun gridContainer(collection:Boolean=false):TvGridFragment {
         body.addView(FrameLayout(this).apply{id=R.id.tv_content},LinearLayout.LayoutParams(-1,0,1f))
         return TvGridFragment().also{f->
+            if(!collection){
+                preparePosterPools()
+                f.reuse=posterViewPool
+            }
             f.arguments=Bundle().apply{putBoolean("collection",collection)}
             grid=f;f.click=::tileClick;f.selection={focuses[current.screen]=0L to it.key}
             supportFragmentManager.beginTransaction().replace(R.id.tv_content,f).commitNow()
         }
     }
+    private var posterPoolStyle=""
+    private var posterViewPool=CatalogViewPool()
+    private var posterShelfPool=CatalogShelfPool()
+    private fun preparePosterPools(){
+        val style="${resources.displayMetrics.widthPixels}:${settings.value.largeText}"
+        if(posterPoolStyle!=style){posterViewPool=CatalogViewPool();posterShelfPool=CatalogShelfPool();posterPoolStyle=style}
+    }
     private fun statusTile(message:Int,action:String="retry")=TvTile("status:$action",getString(message),action=action)
     private fun shown(items:List<UnifiedItem>)=CatalogPresentation.project(items,settings.value.catalog())
-    private fun tiles(items:List<UnifiedItem>)=items.map{TvTile(it.displayKey.ifBlank{it.identity},ContentIdentity.displayTitle(it.card)+(if(it.displayKey.isNotBlank())" · "+Sites.get(it.card.ref.siteId).name else ""),it)}
+    private fun tiles(items:List<UnifiedItem>)=items.map{TvTile(it.displayKey.ifBlank{it.identity},ContentIdentity.displayTitle(it.card)+(if(it.displayKey.isNotBlank())" · "+catalogPluginCode(it.card.ref.siteId) else ""),it)}
     private fun libraryTile(record:LibraryRecord)=TvPolicy.tile(record.card,record.positionMs,record.durationMs)
     private fun home() {
         val hero=FrameLayout(this).apply{background=ClassicUi.shape(this@TvActivity,0xFF192A3C.toInt(),7f);clipToOutline=true}
@@ -425,6 +449,8 @@ class TvActivity:FragmentActivity() {
                 lastHomeFollowScan=now;following=data.refreshFollowing();if(active(t))update()
             }
         }
+        homeScreens.filter{firstPages.expired(feedKey(it,catalogPreferences.siteId,
+            CatalogQuery(if(it==TvScreen.SERIES)ContentKind.SERIES else ContentKind.MOVIE)))}.forEach{homeLoaded.remove(it)}
         val pending=homeScreens.filter{it !in homeLoaded&&eligibleSites(it).isNotEmpty()}
         val site=catalogPreferences.siteId
         if(pending.isNotEmpty())launchCatalogLoad(TvScreen.HOME){
@@ -449,7 +475,8 @@ class TvActivity:FragmentActivity() {
     private fun scheduleHomeDraw(){
         if(!catalogVisible(TvScreen.HOME)||homeDraw?.isActive==true)return
         homeDraw=scope.launch{
-            delay(100)
+            // Coalesce later provider replies, but do not delay the first saved content.
+            if(heroCard!=null)delay(100)
             if(catalogVisible(TvScreen.HOME))refreshHomeView?.invoke()
         }
     }
@@ -484,6 +511,7 @@ class TvActivity:FragmentActivity() {
         }
         val keys=mapOf(1L to "continue",2L to "movies",4L to "series",5L to "library",6L to "following",7L to "animation",8L to "drama-short")
         rows?.show(sections.filter{keys[it.id] !in settings.value.hiddenRows}.sortedBy{settings.value.rowOrder.indexOf(keys[it.id])})
+        qaCatalogFrame.observe(body,homePages.values.any{it.items.isNotEmpty()})
         status.text=responseSummary(catalogResponses(TvScreen.HOME))
         refreshSiteStatus?.invoke()
     }
@@ -494,7 +522,7 @@ class TvActivity:FragmentActivity() {
         addFeedAction()
         val screen=current.screen
         (liveFeeds[screen]?:feeds[screen])?.let(::showFeed)?:run{status.text=responseSummary(catalogResponses(screen))}
-        if(feeds[screen]==null)loadFeed(false)
+        if(feeds[screen]==null||firstPages.expired(feedKey(screen,catalogPreferences.siteId,screenQuery(screen))))loadFeed(false)
     }
     private fun loadFeed(more:Boolean) {
         val state=current;val previous=liveFeeds[state.screen]?:feeds[state.screen]
@@ -508,7 +536,7 @@ class TvActivity:FragmentActivity() {
             if(count>limit){
                 feedLimits[key]=target
                 showFeed(page)
-                if(count>=target||feedBusy||page.next.isEmpty())return
+                return
             }
             if(feedBusy||page.next.isEmpty())return
             feedLimits[key]=maxOf(TvPolicy.CATALOG_BATCH,target)
@@ -574,6 +602,7 @@ class TvActivity:FragmentActivity() {
         if(current.screen==TvScreen.SEARCH)updateSearchTabs(all)
         val selected=if(current.screen==TvScreen.SEARCH)all.filter{current.searchType.accepts(it)}else all
         val values=tiles(selected.take(feedLimit()))
+        qaCatalogFrame.observe(body,values.any{it.item!=null})
         val localMore=selected.size>values.size
         val more=localMore||page.next.isNotEmpty()
         val section=current.screen.section!=null
@@ -1041,7 +1070,7 @@ class TvActivity:FragmentActivity() {
     }
     private fun detail(){
         status.setText(R.string.tv_loading)
-        gridContainer().show(listOf(statusTile(R.string.tv_loading)))
+        showDetailStatus()
         val item=current.item?:return
         launchScreen{token->
             val detail=data.detail(item.card)
@@ -1056,6 +1085,30 @@ class TvActivity:FragmentActivity() {
                 detailValue=detail;showDetail(detail)
             }
         }
+    }
+    private fun showDetailStatus(error:Throwable?=null){
+        val card=current.item?.card?:return
+        val retainPanelFocus=body.hasFocus()||currentFocus==null
+        supportFragmentManager.findFragmentById(R.id.tv_content)?.let{supportFragmentManager.beginTransaction().remove(it).commitNow()}
+        rows=null;grid=null;episodeGrid=null
+        while(body.childCount>1)body.removeViewAt(1)
+        val code=(error as? DataFailure)?.httpCode
+        val message=when{
+            error==null->getString(R.string.detail_loading_hint)
+            code!=null->getString(R.string.detail_load_http,code)
+            else->getString(R.string.detail_load_failed_hint)
+        }
+        val panel=DetailStatusView(this,ContentIdentity.displayTitle(card),error!=null,message,
+            retry={render(current)},back={onBackPressed()})
+        body.addView(panel,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(24)})
+        firstContent=panel.primary
+        if(error!=null&&retainPanelFocus){
+            val previousFocus=currentFocus
+            panel.post{if(panel.parent===body&&current.screen==TvScreen.DETAIL&&
+                (currentFocus===previousFocus||currentFocus==null))panel.primary.requestFocus()}
+        }
+        if(error!=null){status.setText(R.string.detail_load_failed)
+            if(app.filmmerkezi.tv.BuildConfig.DEBUG||app.filmmerkezi.tv.BuildConfig.APPLICATION_ID.endsWith(".qa"))android.util.Log.w("FilmDetail","detail failed ${card.ref.siteId}",error)}
     }
     private fun showDetail(detail:Detail){
         if(current.screen!=TvScreen.DETAIL)return
@@ -1119,7 +1172,7 @@ class TvActivity:FragmentActivity() {
             val candidates=CatalogPresentation.possible(detail.card,feeds.values.flatMap{it.items}+homePages.values.flatMap{it.items})
             if(candidates.isNotEmpty())secondary.addView(button(getString(R.string.catalog_possible_matches)){
                 val panel=overlay(getString(R.string.catalog_possible_matches))
-                panel.update(candidates.mapIndexed{i,c->ClassicRow(i.toString(),ContentIdentity.displayTitle(c.card),Sites.get(c.card.ref.siteId).name)}){
+                panel.update(candidates.mapIndexed{i,c->ClassicRow(i.toString(),ContentIdentity.displayTitle(c.card),catalogPluginCode(c.card.ref.siteId))}){
                     panel.close();open(candidates[it.toInt()])
                 }
             },LinearLayout.LayoutParams(-2,dp(29)).apply{marginStart=dp(8)})
@@ -1212,7 +1265,7 @@ class TvActivity:FragmentActivity() {
     }
     private var providerOverlay:ClassicOverlay?=null
     private fun updateProviders(){val window=providerOverlay?.takeIf{it.showing}?:return;val item=current.item?:return
-        window.update(item.alternatives.filter{Sites.isInstalled(it.ref.siteId)}.map{c->ClassicRow(c.ref.id,Sites.get(c.ref.siteId).name+" · "+ContentIdentity.displayTitle(c),listOfNotNull(c.sourceSeason?.let{getString(R.string.tv_season,it)},c.language.takeIf{it.isNotBlank()}).joinToString(" · "),c.ref.id==item.card.ref.id)},
+        window.update(item.alternatives.filter{Sites.isInstalled(it.ref.siteId)}.map{c->ClassicRow(c.ref.id,catalogPluginCode(c.ref.siteId)+" · "+ContentIdentity.displayTitle(c),listOfNotNull(c.sourceSeason?.let{getString(R.string.tv_season,it)},c.language.takeIf{it.isNotBlank()}).joinToString(" · "),c.ref.id==item.card.ref.id)},
             listOf(ClassicAction("find",getString(R.string.pool_find_sites)){findOtherSites()}),findViewById<TextView>(R.id.fm_detail_progress)?.text?.toString().orEmpty()){id->
                 item.alternatives.firstOrNull{it.ref.id==id}?.let{c->window.close();current=current.copy(item=item.copy(card=c));detailValue=null;render(current)}
             }
@@ -1326,10 +1379,10 @@ class TvActivity:FragmentActivity() {
     }
     private fun sourceRows(pool:SourcePool):List<ClassicRow> = buildList {
         pool.options.groupBy{it.content.siteId}.forEach{(site,options)->
-            add(ClassicRow("header:$site",Sites.get(site).name,header=true))
+            add(ClassicRow("header:$site",catalogPluginCode(site),header=true))
             options.forEach{o->add(ClassicRow(o.id,o.label,o.reason.ifBlank{getString(if(o.state==OptionState.AVAILABLE)R.string.ux_untried else R.string.tv_no_source)},enabled=o.state==OptionState.AVAILABLE))}
         }
-        pool.errors.forEachIndexed{i,e->add(ClassicRow("error:$i:${e.siteId}",Sites.all.firstOrNull{it.id==e.siteId}?.name?:e.siteId,
+        pool.errors.forEachIndexed{i,e->add(ClassicRow("error:$i:${e.siteId}",catalogPluginCode(e.siteId),
             sourceFailureText(this@TvActivity,e.kind,e.code),enabled=false))}
     }
     private fun drawInitialSources(detail:Detail,resume:Long){
@@ -1405,7 +1458,7 @@ class TvActivity:FragmentActivity() {
             }
             if(restart||settings.value.entry=="RESTART"){startAt(0);return@launch}
             if(settings.value.entry=="RESUME"){startAt(if(canResume)resume else 0);return@launch}
-            if(episode!=null&&!canResume){startAt(0);return@launch}
+            if(!canResume){startAt(0);return@launch}
             val window=overlay(getString(R.string.ux_start_title),back=::cancelEntry)
             window.update(emptyList(),listOf(
                 ClassicAction("continue",if(canResume)getString(R.string.ux_continue_time,time(resume))else getString(R.string.ux_continue),canResume){window.close();startAt(resume)},
@@ -1615,6 +1668,7 @@ class TvActivity:FragmentActivity() {
         }
     }
     private fun showError(){
+        if(current.screen==TvScreen.DETAIL){showDetailStatus(IllegalStateException("detail unavailable"));return}
         status.setText(R.string.tv_network_error)
         if(feedAction!=null)setFeedAction(R.string.tv_retry){refreshCatalogScreen()}
         else grid?.show(listOf(statusTile(R.string.tv_retry)))
@@ -1834,6 +1888,7 @@ class TvActivity:FragmentActivity() {
         nextCountdown?.cancel()
         val wasPlaying=playback.player?.playWhenReady==true
         val previousSources=sourceEpisode
+        val previousNotice=playerNotice?.text?.toString()
         playback.setPlaying(false);playerNotice?.setText(R.string.ux_episode_loading)
         nextEpisodeJob=scope.launch{
             var switched=false
@@ -1865,7 +1920,10 @@ class TvActivity:FragmentActivity() {
                 switched=playingCard?.ref?.id==card.ref.id
                 if(switched){if(current.item?.card?.ref?.kind==ContentKind.EPISODE)current=current.copy(item=UnifiedItem(ContentIdentity.key(card),card,listOf(card)))
                     startSourceUpdates(card,state.value.options,sourceRevision)}
-            }catch(e:CancellationException){throw e}catch(e:Exception){playerNotice?.setText(R.string.tv_player_next_failed)}
+            }catch(e:CancellationException){
+                if(playingCard?.ref?.id==previous.ref.id)playerNotice?.text=previousNotice
+                throw e
+            }catch(e:Exception){playerNotice?.setText(R.string.tv_player_next_failed)}
             finally{discovery?.cancel();if(!switched){sourceEpisode=previousSources;pendingCheckpoint?.let{cp->services.storageScope.launch{data.abandonPlayback(cp)}};pendingCheckpoint=null;if(foreground&&!exitOpen)playback.setPlaying(wasPlaying)}}
         }
     }
@@ -1924,7 +1982,7 @@ class TvActivity:FragmentActivity() {
         if(hasFocus)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
     }
     override fun onResume(){super.onResume();foreground=true;if(android.os.Build.VERSION.SDK_INT<=23)playback.resumePlayback()
-        if(dataFactoryForTests==null)app.filmmerkezi.tv.updates.DistributionManager.get(this).foreground(playback.active||entryBusy||pendingCheckpoint!=null)
+        if(dataFactoryForTests==null&&distributionStartupReady)app.filmmerkezi.tv.updates.DistributionManager.get(this).foreground(playback.active||entryBusy||pendingCheckpoint!=null)
     }
     override fun onPause(){if(android.os.Build.VERSION.SDK_INT<=23){foreground=false;saveProgress();playback.suspendPlayback()};super.onPause()}
     override fun onStop(){foreground=false;updateNotices?.hide();if(!finishBusy&&(pendingCheckpoint!=null||entryBusy))cancelEntry(false);cancelSources();nextCountdown?.cancel();nextEpisodeJob?.cancel();playerControls?.close();cancelWork();cancelCatalogLoads();firstPages.cancelActive();saveProgress();if(android.os.Build.VERSION.SDK_INT>=24)playback.suspendPlayback();super.onStop()}
@@ -1934,6 +1992,8 @@ class TvActivity:FragmentActivity() {
         if(::playback.isInitialized)playback.trimIdle()
         // Preserve the current screen's active pagination state; evict other screens.
         if(level==TRIM_MEMORY_UI_HIDDEN||level<TRIM_MEMORY_RUNNING_LOW)return
+        posterViewPool.pool.clear()
+        posterShelfPool.pool.clear()
         if(::services.isInitialized)services.trim()
         firstPages.trimTo(2)
         (catalogJobs.keys+feeds.keys+TvScreen.HOME).distinct().filter{it!=current.screen}.forEach(::clearCatalogScreen)

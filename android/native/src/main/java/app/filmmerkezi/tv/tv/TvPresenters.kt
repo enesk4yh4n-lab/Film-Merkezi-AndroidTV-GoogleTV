@@ -53,7 +53,7 @@ class PosterPresenter:Presenter() {
         h.dubbed.visibility=if(language.contains("dublaj")||language.contains("dubbed"))View.VISIBLE else View.GONE
         h.subbed.visibility=if(language.contains("altyazi")||language.contains("subtitled"))View.VISIBLE else View.GONE
         h.badges.visibility=if(h.dubbed.visibility==View.VISIBLE||h.subbed.visibility==View.VISIBLE)View.VISIBLE else View.GONE
-        h.box.contentDescription=tile.label+" · "+ids.joinToString{app.filmmerkezi.tv.core.Sites.get(it).name}
+        h.box.contentDescription=tile.label+" · "+ids.joinToString{catalogPluginCode(it)}
         h.progress.visibility=if(tile.positionMs>0&&tile.durationMs>0)View.VISIBLE else View.INVISIBLE
         h.progress.progress=if(tile.durationMs>0)(tile.positionMs*100/tile.durationMs).coerceIn(0,100).toInt()else 0
         h.poster=tile.item
@@ -98,7 +98,7 @@ private class CatalogRowAction:Presenter(){
     override fun onUnbindViewHolder(holder:ViewHolder){holder.view.tag=null}
 }
 
-private class ShelfPresenters:PresenterSelector(){
+internal class ShelfPresenters:PresenterSelector(){
     private val card=PosterPresenter()
     private val action=CatalogRowAction()
     override fun getPresenter(item:Any?)=if((item as? TvTile)?.item==null)action else card
@@ -127,10 +127,18 @@ private val tileDiff=object:DiffCallback<TvTile>() {
 private fun sameVisibleContent(a:TvTile,b:TvTile):Boolean = a.key==b.key||a.item?.alternatives.orEmpty().any{x->b.item?.alternatives.orEmpty().any{y->x.ref.siteId==y.ref.siteId&&x.ref.pageUrl==y.ref.pageUrl}}
 
 class TvRowsFragment:RowsSupportFragment() {
+    internal var reuse:CatalogShelfPool?=null
+    private val rowHolders=mutableListOf<ListRowPresenter.ViewHolder>()
     var click:((TvTile)->Unit)?=null
     var selection:((Long,TvTile)->Unit)?=null
     private val columns=mutableMapOf<Long,Int>()
     private val rowPresenter=object:ListRowPresenter(FocusHighlight.ZOOM_FACTOR_NONE){
+        override fun initializeRowViewHolder(holder:RowPresenter.ViewHolder){
+            super.initializeRowViewHolder(holder)
+            val row=holder as ListRowPresenter.ViewHolder
+            rowHolders.add(row)
+            reuse?.let{shared->row.bridgeAdapter.presenterMapper=shared.mapper;row.gridView.setRecycledViewPool(shared.pool)}
+        }
         private fun classicPadding(holder:RowPresenter.ViewHolder){
             val row=holder as ListRowPresenter.ViewHolder
             row.gridView.apply{setPadding(ClassicUi.u(context,3f),ClassicUi.u(context,1f),0,0);horizontalSpacing=ClassicUi.u(context,10f);itemAnimator=null}
@@ -157,7 +165,7 @@ class TvRowsFragment:RowsSupportFragment() {
         val selectedTile=selectedRow?.let{id->items[id]?.let{a->(if((columns[id]?:0) in 0 until a.size())a[columns[id]?:0]else null)as? TvTile}}
         if(items.keys.toList()!=sections.map{it.id}){
             rows.clear();items.clear()
-            sections.forEach{s->val a=if(arguments?.getBoolean("compact")==true)ArrayObjectAdapter(EpisodePresenter())else ArrayObjectAdapter(ShelfPresenters());items[s.id]=a;rows.add(ListRow(HeaderItem(s.id,s.title),a))}
+            sections.forEach{s->val a=if(arguments?.getBoolean("compact")==true)ArrayObjectAdapter(EpisodePresenter())else ArrayObjectAdapter(reuse?.selector?:ShelfPresenters());items[s.id]=a;rows.add(ListRow(HeaderItem(s.id,s.title),a))}
         }
         val oldRowIndex=selectedPosition
         sections.forEach{s->
@@ -170,6 +178,13 @@ class TvRowsFragment:RowsSupportFragment() {
                 setSelectedPosition(newRowIndex,false,ListRowPresenter.SelectItemViewHolderTask(column))}
     }
     fun focusContent(){verticalGridView?.requestFocus()}
+    override fun onDestroyView(){
+        if(reuse!=null)rowHolders.forEach{row->
+            row.gridView.swapAdapter(null,true)
+            row.gridView.setRecycledViewPool(androidx.recyclerview.widget.RecyclerView.RecycledViewPool())
+        }
+        rowHolders.clear();super.onDestroyView()
+    }
     fun restore(rowId:Long,key:String){
         val index=items.keys.indexOf(rowId);if(index<0)return
         val a=items.getValue(rowId);val column=(0 until a.size()).firstOrNull{(a[it]as TvTile).key==key}?:0
@@ -200,11 +215,26 @@ private class CollectionMemberPresenter:Presenter(){
     override fun onUnbindViewHolder(holder:ViewHolder){(holder.view as TextView).apply{tag=null;text="";contentDescription=null}}
 }
 
+/** Bounded, Activity-owned reuse; never retains an old fragment or its click listener. */
+internal class CatalogViewPool {
+    val presenter=PosterPresenter()
+    val mapper=arrayListOf<Presenter>(presenter)
+    val pool=androidx.recyclerview.widget.RecyclerView.RecycledViewPool().apply{setMaxRecycledViews(0,18)}
+}
+internal class CatalogShelfPool {
+    val selector=ShelfPresenters()
+    val mapper=ArrayList(selector.presenters.toList())
+    val pool=androidx.recyclerview.widget.RecyclerView.RecycledViewPool().apply{
+        setMaxRecycledViews(0,12);setMaxRecycledViews(1,4)
+    }
+}
+
 class TvGridFragment:VerticalGridSupportFragment() {
+    internal var reuse:CatalogViewPool?=null
     var click:((TvTile)->Unit)?=null
     var selection:((TvTile)->Unit)?=null
     private val columns get()=if(arguments?.getBoolean("collection")==true)2 else 6
-    private val cards by lazy{ArrayObjectAdapter(if(columns==2)CollectionMemberPresenter()else PosterPresenter())}
+    private val cards by lazy{ArrayObjectAdapter(if(columns==2)CollectionMemberPresenter()else reuse?.presenter?:PosterPresenter())}
     private var selected=0
     private var values=emptyList<TvTile>()
     private var vertical:VerticalGridView?=null
@@ -245,6 +275,10 @@ class TvGridFragment:VerticalGridSupportFragment() {
     override fun onViewCreated(view:View,state:Bundle?){
         super.onViewCreated(view,state)
         vertical=view.findViewById<VerticalGridView>(androidx.leanback.R.id.browse_grid)?.apply{
+            if(columns!=2)reuse?.let{shared->
+                (adapter as? ItemBridgeAdapter)?.presenterMapper=shared.mapper
+                setRecycledViewPool(shared.pool)
+            }
             itemAnimator=null
             setPadding(0,cp(5),0,cp(5));setColumnWidth(cp(if(columns==2)438 else 140));if(columns==2)horizontalSpacing=cp(8);verticalSpacing=cp(10)
             windowAlignment=BaseGridView.WINDOW_ALIGN_BOTH_EDGE
@@ -252,7 +286,15 @@ class TvGridFragment:VerticalGridSupportFragment() {
             itemAlignmentOffset=0;itemAlignmentOffsetPercent=0f
         }
     }
-    override fun onDestroyView(){vertical=null;focusRequested=false;focusOrigin=null;super.onDestroyView()}
+    override fun onDestroyView(){
+        if(columns!=2&&reuse!=null)vertical?.let{v->
+            // Compatible swap recycles/unbinds current holders without discarding the
+            // shared pool. The framework can then tear down its own adapter safely.
+            v.swapAdapter(null,true)
+            v.setRecycledViewPool(androidx.recyclerview.widget.RecyclerView.RecycledViewPool())
+        }
+        vertical=null;focusRequested=false;focusOrigin=null;super.onDestroyView()
+    }
     private fun applyRestoredFocus(){
         val v=vertical?:return
         if(values.isEmpty())return

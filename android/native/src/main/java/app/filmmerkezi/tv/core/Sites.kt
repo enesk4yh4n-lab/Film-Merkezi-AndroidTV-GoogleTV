@@ -64,6 +64,10 @@ object Sites {
     @Synchronized fun configure(addresses:Map<String,SiteAddress>){if(addresses!=configuration.addresses){configuration=configuration.copy(addresses=addresses.toMap(),sites=templates.map{SiteAddresses.apply(it,addresses[it.id])},revision=configuration.revision+1);installedState.value=all}}
     internal fun declaredSections(id:String)=configuration.catalog[id]?.sections
     internal fun catalogPackageId(id:String)=configuration.catalog[id]?.packageId?:id
+    fun displayCode(id:String):String {
+        val code=catalogPackageId(id)
+        return if(code.matches(Regex("p[0-9]{3}")))code.uppercase(java.util.Locale.ROOT) else "P???"
+    }
     internal fun catalogRevision(id:String)=configuration.catalog[id]?.revision.orEmpty()
     internal fun browserPlaybackOrigin(siteId:String):String? =
         configuration.catalog[siteId]?.browserPlaybackOrigin?.takeIf { isInstalled(siteId) }

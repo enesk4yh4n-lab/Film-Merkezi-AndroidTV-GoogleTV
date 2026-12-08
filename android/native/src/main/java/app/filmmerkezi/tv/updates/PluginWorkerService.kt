@@ -34,7 +34,7 @@ class PluginWorkerService:Service() {
         okhttp3.OkHttp.initialize(applicationContext)
         store=DistributionStore(this);network=ProviderNetwork(this);installSites(store.snapshot())
     }
-    private fun installSites(state:JSONObject){val packages=state.getJSONObject("packages");val modules=packages.keys().asSequence().associateWith{UpdateProtocol.module(packages.getJSONObject(it).getString("manifest").toByteArray())};Sites.installed(PackageSets.activeSites(state,modules));state.optJSONArray("knownSites")?.let{a->Sites.remember((0 until a.length()).map{PluginWire.site(a.getJSONObject(it))})}}
+    private fun installSites(state:JSONObject){val packages=state.getJSONObject("packages");val modules=packages.keys().asSequence().associateWith{UpdateProtocol.module(packages.getJSONObject(it).getString("manifest").toByteArray())};PackageSets.registerSites(state,modules);state.optJSONArray("knownSites")?.let{a->Sites.remember((0 until a.length()).map{PluginWire.site(a.getJSONObject(it))})}}
     private val binder=object:Binder(){
         override fun onTransact(code:Int,data:Parcel,reply:Parcel?,flags:Int):Boolean {
             data.enforceInterface(TOKEN)
@@ -62,11 +62,13 @@ class PluginWorkerService:Service() {
     private fun write(fd:ParcelFileDescriptor,value:JSONObject){try{val bytes=value.toString().toByteArray();require(bytes.size<=4*1024*1024){"Eklenti yanıt sınırı"};ParcelFileDescriptor.AutoCloseOutputStream(fd).use{it.write(bytes)}}catch(_:Exception){}}
     private fun readBounded(input:java.io.InputStream,limit:Int):ByteArray{val out=java.io.ByteArrayOutputStream();val buf=ByteArray(16384);while(true){val n=input.read(buf);if(n<0)break;require(out.size()+n<=limit);out.write(buf,0,n)};return out.toByteArray()}
     private fun invoke(identity:String,operation:String,payload:JSONObject,callJob:Job?):String {
-        val state=store.snapshot();val record=state.getJSONObject("packages").optJSONObject(identity)?:error("Eklenti kurulu değil")
+        val state=store.diskSnapshot();val record=state.getJSONObject("packages").optJSONObject(identity)?:error("Eklenti kurulu değil")
         val repo=state.getJSONObject("repositories").getJSONObject(record.getString("repo"));require(record.optBoolean("enabled",true))
         val raw=record.getString("manifest").toByteArray(Charsets.UTF_8);UpdateProtocol.verify(raw,record.getString("signature"),repo.getString("publicKey"));val m=UpdateProtocol.module(raw)
+        CommonPolicyRuntime.validate(repo,m)
+        if(m.unified)CommonPolicyRuntime.register(state,listOf(m))
         require(identity==repo.getString("fingerprint")+"/"+m.id&&m.hash==record.getString("artifact"));require(m.minSdk<=Build.VERSION.SDK_INT&&m.minApp<=app.filmmerkezi.tv.BuildConfig.VERSION_CODE)
-        require(operation=="describe"||if(m.type=="site")operation in setOf("search","browse","detail","episodes","options","filtered","parseList","collections","trim")else operation=="resolve")
+        require(operation=="describe"||operation=="resolve"&&m.unified||if(m.type=="site")operation in setOf("search","browse","detail","episodes","options","filtered","parseList","collections","trim")else operation=="resolve")
         payload.optJSONObject("site")?.let{v->Sites.updateMetadata(PluginWire.site(v))}
         val file=File(store.directory,"objects/${m.hash}.jar");require(file.exists()&&file.length()==m.size.toLong())
         val siteId=payload.getJSONObject("site").getString("id")
@@ -80,10 +82,11 @@ class PluginWorkerService:Service() {
             (loader.loadClass(m.entry).also{require(it.classLoader===loader){"Eklenti sinifi APK tarafindan golgeleniyor"}}.getDeclaredConstructor().newInstance()as Plugin).also{entries[identity]=it}
         }}
         val host=object:PluginHost {
-            private val scopedNetwork=ProviderNetwork(this@PluginWorkerService,{u->allowed(u.toString())},network.client.connectionPool,sessionCookies)
+            private val scopedNetwork=ProviderNetwork(this@PluginWorkerService,{u->allowed(u.toString())},network.client.connectionPool,sessionCookies,"plugin")
             fun close(){scopedNetwork.client.dispatcher.executorService.shutdown()}
             override fun cancelled()=callJob?.isActive==false
             private fun allowed(url:String){if(url.isBlank())return;val u=url.toHttpUrl();require(u.scheme=="https"&&u.port==443&&u.username.isEmpty()&&u.password.isEmpty())
+                if(m.unified){if(!app.filmmerkezi.tv.NetworkPermissionGate.allows(url,"plugin"))throw DataFailure(FailureKind.ACCESS,"Ortak CDN izni yok: ${u.host}","network-policy");return}
                 val custom=payload.optJSONObject("site")?.optString("base")?.let{runCatching{it.toHttpUrl().host}.getOrNull()}
                 require(u.host==custom||m.origins.any{origin->val pattern=origin.removePrefix("https://").replace(".","\\.").replace("*","[a-z0-9.-]+").replace("{n}","[0-9]{1,6}");Regex("^$pattern$").matches(u.host)}){"Paket ağ izni dışında: ${u.host}"}}
             override fun request(payload:String):String=runBlocking(callJob?:kotlin.coroutines.EmptyCoroutineContext){

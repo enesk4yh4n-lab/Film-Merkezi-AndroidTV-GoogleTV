@@ -50,17 +50,18 @@ class UpdateTransport internal constructor(context:Context,clientOverride:OkHttp
     suspend fun download(url:String,target:File,size:Int,hash:String,verifying:()->Unit={},progress:(Long)->Unit={}) {
         transfer(url,size,target,hash,120000,verifying,progress=progress);if(target.length()!=size.toLong()){target.delete();error("İndirilen dosyanın boyutu eşleşmiyor")}
     }
-    internal suspend fun downloadApkPart(url:String,target:File,size:Int,progress:(Long)->Unit) {
+    internal suspend fun downloadApkPart(url:String,target:File,size:Int,restarted:()->Unit={},progress:(Long)->Unit) {
         val offset=synchronized(apkWrites){target.length().takeIf{it<=size}?:0}
         if(offset==size.toLong())return
-        try{transfer(url,size,target,null,120000,apkOffset=offset,progress=progress)}
+        try{transfer(url,size,target,null,120000,apkOffset=offset,progress=progress,restarted=restarted)}
         catch(e:IOException){
             if(offset==0L||e !is InvalidApkRange&&(e as? UpdateHttpFailure)?.code!=416)throw e
+            restarted()
             transfer(url,size,target,null,120000,apkOffset=0,progress=progress)
         }
         if(target.length()!=size.toLong())throw IOException("APK indirmesi yarım kaldı")
     }
-    private suspend fun transfer(url:String,limit:Int,target:File?,hash:String?,timeoutMs:Long,verifying:()->Unit={},apkOffset:Long?=null,progress:(Long)->Unit):ByteArray=slots.withPermit {
+    private suspend fun transfer(url:String,limit:Int,target:File?,hash:String?,timeoutMs:Long,verifying:()->Unit={},apkOffset:Long?=null,restarted:()->Unit={},progress:(Long)->Unit):ByteArray=slots.withPermit {
         require(timeoutMs in 1..120000)
         suspendCancellableCoroutine { cont ->
             var active:Call?=null;var closed:Response?=null
@@ -84,7 +85,10 @@ class UpdateTransport internal constructor(context:Context,clientOverride:OkHttp
                                 if(!r.isSuccessful)throw UpdateHttpFailure.response(r.code,r.request.url.host,r.header("X-RateLimit-Remaining"),r.header("Retry-After"),r.header("X-RateLimit-Reset"))
                                 if(apkOffset!=null){
                                     synchronized(apkWrites){
-                                        if(cont.isActive)writeApkPart(r,checkNotNull(target),apkOffset,limit,{cont.isActive},progress)
+                                        if(cont.isActive){
+                                            if(apkOffset>0&&r.code==200)restarted()
+                                            writeApkPart(r,checkNotNull(target),apkOffset,limit,{cont.isActive},progress)
+                                        }
                                     }
                                     if(cont.isActive)cont.resume(ByteArray(0))
                                     return
@@ -124,6 +128,7 @@ class UpdateTransport internal constructor(context:Context,clientOverride:OkHttp
         require(response.body.contentLength().let{it<0||it==remaining}){"APK aktarım boyutu eşleşmiyor"}
         var count=start
         var lastReport=0L
+        if(active())progress(start)
         FileOutputStream(target,start>0).use{out->response.body.byteStream().use{input->
             val buffer=ByteArray(32768)
             while(active()){

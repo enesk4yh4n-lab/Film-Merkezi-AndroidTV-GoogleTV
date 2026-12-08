@@ -135,7 +135,7 @@ internal class TvPlayerControls(private val activity:Activity,private val view:P
         val byId=options.associateBy{it.id}
         val ids=(options.map{it.id}+actual.map{it.id}).distinct();val groups=ids.groupBy{it.substringBefore('|')}
         val rows=buildList{
-            for((site,values)in groups){add(ClassicRow("header:$site",Sites.all.firstOrNull{it.id==site}?.name?:site,header=true))
+            for((site,values)in groups){add(ClassicRow("header:$site",catalogPluginCode(site),header=true))
                 for(id in values){val choice=entries[id];val option=byId[id]
                     val state=when(choice?.state){"resolving"->R.string.ux_resolving;"ready"->R.string.ux_ready;"playing"->R.string.ux_playing;"paused"->R.string.ux_paused;else->R.string.ux_untried}
                     val explanation=choice?.reason?.takeIf(String::isNotBlank)?:when(choice?.state){
@@ -146,7 +146,7 @@ internal class TvPlayerControls(private val activity:Activity,private val view:P
                 }
             }
             sourcePool.errors.forEachIndexed{i,error->
-                add(ClassicRow("error:$i:${error.siteId}",Sites.all.firstOrNull{it.id==error.siteId}?.name?:error.siteId,
+                add(ClassicRow("error:$i:${error.siteId}",catalogPluginCode(error.siteId),
                     sourceFailureText(activity,error.kind,error.code),enabled=false))
             }
         }

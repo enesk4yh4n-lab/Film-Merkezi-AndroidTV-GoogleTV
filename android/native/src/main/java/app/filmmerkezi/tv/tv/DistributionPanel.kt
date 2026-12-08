@@ -70,7 +70,8 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
         results(RepositoryDiscovery.DEFAULT_QUERY,false,1)
     }
     fun openSetupPackages(){when{
-        manager.store.snapshot().has("pending")||manager.store.restartRequired->ready()
+        manager.pluginRestartState()==PluginRestartState.VERIFYING->showInstallJob()
+        manager.pluginRestartState()==PluginRestartState.READY->ready()
         manager.pluginInstall.value.busy||manager.pluginInstall.value.failure!=null||manager.store.hasInstallJob->showInstallJob()
         else->addPlugins()
     }}
@@ -89,17 +90,18 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
         p.loading(true)
         observer=scope.launch{
             launch {
-                combine(manager.status,manager.apkDownload,manager.store.revision){v,run,_->v to run}.collect{(v,run)->
+                combine(manager.status,manager.apkDownload,manager.store.revision){v,run,_->v to run}.collectLatest{(v,run)->
                     val repos=manager.store.repositoryCount
                     val failed=v.repositoryChecks.values.count{it.state==CheckState.FAILED}
                     val repositoryText=if(repos==0)s(R.string.updates_no_repositories)else
                         listOfNotNull(activity.resources.getQuantityString(R.plurals.hub_repository_total,repos,repos),
-                            failed.takeIf{it>0}?.let{activity.getString(R.string.hub_repository_errors,it)}).joinToString("\n")
+                            failed.takeIf{it>0}?.let{activity.getString(R.string.hub_repository_errors_short,it)}).joinToString("\n")
+                    val policy=withContext(Dispatchers.IO){manager.networkPolicyStatus()}
                     p.homeCards(apkCard(v,run),UpdateCard(
                         repositoryText,
                         ClassicAction("repositories",s(if(repos==0)R.string.updates_add_repository else R.string.hub_manage)){
                             if(repos==0)addRepository()else repositories()
-                        }),ClassicAction("technical",s(R.string.hub_advanced)){technical()},repositoryFirst=repos==0)
+                        }),ClassicAction("technical",s(R.string.hub_advanced)){technical()},repositoryFirst=repos==0,policy=policyCard(policy,v.busy))
                 }
             }
             combine(manager.store.revision,manager.pluginInstall){_,run->run}.collectLatest{run->
@@ -111,12 +113,14 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
                 p.loading(run.busy)
                 if(run.busy&&job.total>0)p.installProgress(job.percent,installCount(job,run))
                 val groups=inventory.providers.associateBy{it.key}
+                val verifying=manager.store.snapshot().optBoolean("bootPending")
                 val entries=catalog.plugins.associateBy{it.key}
                 val keys=(entries.keys+groups.keys).sortedWith(compareBy<String>{pluginCode(it)}.thenBy{it})
                 val rows=buildList{
                     if(run.busy||run.failure!=null||job.items.isNotEmpty()||catalog.pending){
-                        add(ClassicRow("install-job",s(if(run.busy)R.string.install_in_progress else R.string.setup_install_pending),
-                            installCount(job,run),actionLabel=s(if(catalog.pending||job.complete)R.string.install_apply_restart else R.string.hub_manage)))
+                        add(ClassicRow("install-job",s(if(verifying)R.string.updates_boot_verifying else if(run.busy)R.string.install_in_progress else R.string.setup_install_pending),
+                            if(verifying)s(R.string.updates_boot_verifying_help)else installCount(job,run),enabled=!verifying,
+                            actionLabel=if(verifying)""else s(if(catalog.pending||job.complete)R.string.install_apply_restart else R.string.hub_manage)))
                     }
                     keys.forEach{key->add(pluginRow(key,entries[key],groups[key],catalog.pending||run.busy))}
                 }
@@ -140,7 +144,7 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
                     }
                 }
                 if(catalog.repositoryCount==0&&p.hasFocus()&&p.findFocus()==null)p.focusFirst()
-                if(!run.busy&&run.failure==null&&job.complete&&!manager.restartPromptShown&&dialog?.isShowing!=true)
+                if(!verifying&&!run.busy&&run.failure==null&&job.complete&&!manager.restartPromptShown&&dialog?.isShowing!=true)
                     p.post{if(epoch==generation&&activity.hasWindowFocus())restartPrompt()}
             }
         }
@@ -234,7 +238,9 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
                     val freed=withContext(Dispatchers.IO){installer.cleanup()}
                     notice(activity.getString(R.string.updates_cleaned,freed/1024))
                 }}.setNegativeButton(R.string.tv_cancel,null))})
-            add(R.string.updates_unused_resolvers to ::unusedResolvers)
+            if(state.getJSONObject("packages").let{set->set.keys().asSequence().any{
+                JSONObject(set.getJSONObject(it).getString("manifest")).optString("type")=="resolver"
+            }})add(R.string.updates_unused_resolvers to ::unusedResolvers)
             if(state.has("pending"))add(R.string.updates_cancel_pending to {if(idle())launchWork{installer.clearPending();open()}})
             if(state.has("previous")){
                 add(R.string.updates_previous to {if(idle())launchWork{installer.rollback();open()}})
@@ -278,18 +284,32 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
         val action=when{
             run.running->ClassicAction("application",s(R.string.apk_download_pause_action),run.phase!=ApkDownloadPhase.VERIFYING){manager.cancelApkDownload()}
             ready->ClassicAction("application",s(R.string.updates_install)){if(idle())installApk()}
-            v.release==null->ClassicAction("application",s(R.string.updates_check),!v.busy){launchWork{manager.check()}}
+            v.release==null->ClassicAction("application",s(R.string.updates_check),!v.busy){launchWork{manager.checkApplication()}}
             else->ClassicAction("application",s(when{
                 run.bytes>0->R.string.apk_download_resume
                 run.phase==ApkDownloadPhase.FAILED->R.string.apk_download_retry
                 else->R.string.updates_download
             }),!v.busy){downloadApplication()}
         }
-        return UpdateCard(listOf(applicationStatus(v),info).filter(String::isNotBlank).joinToString("\n"),action,
+        return UpdateCard(listOf(applicationStatus(v),info,if(run.running&&run.restarted)s(R.string.apk_download_restarted)else "").filter(String::isNotBlank).joinToString("\n"),action,
             run.percent.takeIf{run.phase==ApkDownloadPhase.DOWNLOADING||run.bytes>0&&!ready&&!run.running})
     }
     private fun downloadApplication(){
         if(idle()) manager.startApkDownload()
+    }
+    private fun policyCard(value:NetworkPolicyStatus,busy:Boolean):UpdateCard {
+        val message=s(when(value.state){
+            PolicyState.NONE->R.string.hub_policy_none
+            PolicyState.CACHED->R.string.hub_policy_cached
+            PolicyState.CHECKING->R.string.hub_policy_checking
+            PolicyState.CURRENT->R.string.hub_policy_current
+            PolicyState.UPDATED->R.string.hub_policy_updated
+            PolicyState.FAILED->R.string.hub_policy_failed
+            PolicyState.CANCELLED->R.string.hub_policy_cancelled
+        })
+        val details=if(value.revisions.isBlank())""else activity.getString(R.string.hub_policy_details,value.revisions,value.ruleCount)
+        return UpdateCard(listOf(message,details).filter(String::isNotBlank).joinToString("\n"),ClassicAction("policy",
+            s(if(value.state==PolicyState.FAILED)R.string.hub_policy_retry else R.string.updates_check),value.canCheck&&!busy){launchWork{manager.checkPolicies()}})
     }
     private fun installApk(){
         if(Build.VERSION.SDK_INT>=26&&!activity.packageManager.canRequestPackageInstalls()){
@@ -386,11 +406,13 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
         p.update(emptyList(),actions=initialActions,message=listOf(count,s(R.string.install_preparing)).filter(String::isNotBlank).joinToString("\n"));p.focusContent()
         observer=scope.launch{combine(manager.pluginInstall,manager.store.revision){run,_->run}.collectLatest{run->
             val (job,pending)=withContext(Dispatchers.IO){installer.jobSummary() to manager.store.snapshot().has("pending")}
+            val verifying=manager.pluginRestartState()==PluginRestartState.VERIFYING
             val total=if(job.total>0)job.total else run.plannedProviders
             val count=installCount(job,run)
             if(total>0)p.installProgress(job.percent,count)else p.loading(run.busy)
             val step=run.step
             val phase=when{
+                verifying->s(R.string.updates_boot_verifying_help)
                 run.busy&&step!=null->s(if(step.phase==InstallPhase.DOWNLOADING)R.string.updates_phase_downloading else R.string.updates_phase_verifying)+" · "+pluginCode(step.key)
                 run.busy->s(R.string.install_preparing)
                 run.failure!=null->problemText(run.failure)
@@ -411,7 +433,7 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
             }
             val actions=buildList{
                 if(run.busy)add(ClassicAction("background",s(R.string.install_background)){setupInstalled?.invoke()?:open()})
-                else{
+                else if(!verifying){
                     if(pending)add(ClassicAction("apply",s(R.string.install_apply_restart)){if(idle())ready()})
                     else{
                         if(!job.complete&&(job.items.isNotEmpty()||run.plannedProviders>0))
@@ -429,7 +451,7 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
                 }
             }
             p.update(rows,actions,message=listOf(count,phase).filter{it.isNotBlank()}.joinToString("\n"))
-            if(!run.busy&&run.failure==null&&job.complete&&!manager.restartPromptShown)
+            if(!verifying&&!run.busy&&run.failure==null&&job.complete&&!manager.restartPromptShown)
                 p.post{if(token==generation&&activity.hasWindowFocus())restartPrompt()}
         }}
     }
@@ -439,11 +461,12 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
     }
     private fun restartPrompt(){
         if(dialog?.isShowing==true||activity.isFinishing)return
+        if(manager.pluginRestartState()!=PluginRestartState.READY)return
         manager.restartPromptShown=true
         display(pluginRestartDialog(activity,restart={if(idle())launchWork{
-                manager.applyPreparedPlugins()
+                if(!manager.applyPreparedPlugins()){open();return@launchWork}
                 setupApplied?.invoke()
-                restart()
+                try{DistributionRestart.run(activity)}catch(e:Exception){manager.restartPromptShown=false;throw e}
             }},later={setupInstalled?.invoke()?:open()}))
     }
     private fun installedPlugin(group:PluginGroup){val p=show(pluginCode(group.current.module.id),::open,group.key)
@@ -531,7 +554,6 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
             )+setupActions,message=activity.getString(R.string.updates_search_failed,e.message?:e.javaClass.simpleName));if(promote)p.requestKey("retry")}}
         }
     }
-    private fun restart(){scope.launch{DistributionRestart.run(activity)}}
 }
 
 internal fun pluginRestartDialog(activity:Activity,restart:()->Unit,later:(()->Unit)?=null)=ClassicDialog.Builder(activity)

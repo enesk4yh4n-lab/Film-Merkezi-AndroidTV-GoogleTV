@@ -26,6 +26,10 @@ Depo eklemeyi atlarsanız daha sonra **Seçenekler → Güncelleme Merkezi** üz
 
 Güncelleme Merkezi yeni APK ve eklentileri gösterir. APK kurulumu Android’in onay ekranından tamamlanır. Eski deneme imzasıyla kurulan uygulamalar için [kayıt aktarımı kılavuzunu](docs/android-signing-migration.md) kullanın.
 
+### Eklenti sistemi geçişi
+
+0.13.8 sürümünden itibaren her site tek P eklentisi olarak dağıtılır. Önceki P/R paketleri kullanımdan kaldırılmıştır ve yeni sistemde çalışmaz. Yeni eklentileri kullanmak için Film Merkezi 0.13.8 veya daha güncel APK gerekir. Güncel APK’yı kurduktan sonra Güncelleme Merkezi’nde eski P ve R eklentilerini kaldırın, eklenti deposunu yenileyin ve yeni P paketlerini kurun. Listem, geçmiş ve izleme kayıtları bu kaldırma işleminden etkilenmez.
+
 ## Geliştirme
 
 Native Kotlin, Leanback ve Media3 kullanılır. Derleme için JDK 25, Android SDK platform 37 ve Build Tools 36.1.0 gerekir. Eklenti kaynakları komşu `Android-Eklentiler` dizininden veya `FM_ADDONS_DIR` üzerinden bulunur.

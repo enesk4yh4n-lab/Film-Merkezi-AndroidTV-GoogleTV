@@ -62,7 +62,7 @@ internal class SettingsMaintenance(private val context:Context,private val data:
                     })
                 }.let{"HTTP $it"}
             }catch(e:CancellationException){throw e}catch(_:IOException){context.getString(app.filmmerkezi.tv.R.string.settings_connection_failed)}
-            site.name+": "+status
+            catalogPluginCode(site.id)+": "+status
         }}}.awaitAll().joinToString("\n")
     }
 }

@@ -20,6 +20,7 @@ internal data class ApkDownload(
     val bytes:Long=0,
     val total:Long=0,
     val failure:UpdateProblem?=null,
+    val restarted:Boolean=false,
 ){
     val running get()=phase in setOf(ApkDownloadPhase.STARTING,ApkDownloadPhase.DOWNLOADING,ApkDownloadPhase.VERIFYING)
     val percent get()=if(total>0)(100*bytes.coerceIn(0,total)/total).toInt()else 0
@@ -41,6 +42,7 @@ class DistributionManager internal constructor(private val context:Context,val t
     internal val apkDownload=apkRun.asStateFlow()
     @Volatile private var inventoryCache:Pair<Long,PluginInventory>?=null
     @Volatile private var catalogCache:Pair<Long,PluginCatalog>?=null
+    @Volatile private var policyCache:Pair<Long,List<PolicyRepository>>?=null
     val installedCode=context.packageManager.getPackageInfo(context.packageName,0).versionCode
     private val state=MutableStateFlow(DistributionStatus(message=store.failure?:store.snapshot().optString("runtimeError")))
     @Volatile var lastIssue:String="";private set
@@ -91,6 +93,11 @@ class DistributionManager internal constructor(private val context:Context,val t
     }}
     suspend fun check()=withContext(Dispatchers.IO){operation.withLock{
         DistributionChecks.run(state.value,installedCode,repositories().filter{it.optBoolean("enabled",true)}.map{RepositoryCheck(it.getString("key"),it.getString("name"))},application={
+            readApplicationFeed()
+        },refresh={refresh(it)},count={availableUpdates()},repositoryResult={state.value.repositoryChecks[it]},emit={state.value=it})
+        restoreApk(state.value.release)
+    }}
+    private suspend fun readApplicationFeed():UpdateProtocol.Release {
             val bytes=transport.bytes(APP_ROOT+"update.json");val sig=transport.bytes(APP_ROOT+"update.sig",2048).toString(Charsets.US_ASCII);UpdateProtocol.verify(bytes,sig,key)
             val release=UpdateProtocol.release(bytes);val hash=UpdateProtocol.sha(bytes);val previous=store.snapshot()
             require(release.code>=previous.optInt("appHighestCode",0)){"Eski uygulama bildirimi reddedildi"}
@@ -99,10 +106,29 @@ class DistributionManager internal constructor(private val context:Context,val t
                 store.commit{it.put("appHighestCode",release.code).put("appFeedHash",hash)
                     .put("appFeed",bytes.toString(Charsets.UTF_8)).put("appFeedSignature",sig)}
             }
-            release
-        },refresh={refresh(it)},count={availableUpdates()},emit={state.value=it})
-        restoreApk(state.value.release)
+            return release
+    }
+    suspend fun checkApplication()=withContext(Dispatchers.IO){operation.withLock{
+        state.update{it.copy(busy=true,appCheck=CheckState.CHECKING,appError="")}
+        try{
+            val release=readApplicationFeed()
+            state.update{it.copy(release=release.takeIf{r->r.code>installedCode},appCheck=if(release.code>installedCode)CheckState.AVAILABLE else CheckState.CURRENT)}
+            restoreApk(state.value.release)
+        }catch(e:CancellationException){state.update{it.copy(appCheck=CheckState.CANCELLED)};throw e}
+        catch(e:Exception){recordIssue(e);state.update{it.copy(appCheck=CheckState.FAILED,appError=e.message.orEmpty())}}
+        finally{state.update{it.copy(busy=false)}}
     }}
+    suspend fun checkPolicies()=withContext(Dispatchers.IO){operation.withLock{
+        state.update{it.copy(busy=true)}
+        try{for(repo in repositories().filter{it.optBoolean("enabled",true)&&it.has("networkPolicy")}){
+            try{refresh(repo.getString("key"))}catch(e:CancellationException){throw e}catch(e:Exception){recordIssue(e)}
+        }}finally{state.update{it.copy(busy=false)}}
+    }}
+    internal fun networkPolicyStatus():NetworkPolicyStatus {
+        val revision=store.revision.value
+        val facts=policyCache?.takeIf{it.first==revision}?.second?:NetworkPolicyStatus.facts(repositories()).also{policyCache=revision to it}
+        return NetworkPolicyStatus.fromFacts(facts,state.value.repositoryChecks)
+    }
     @OptIn(DelicateCoroutinesApi::class)
     @Synchronized internal fun startApkDownload():Job?{
         if(apkJob?.isCompleted==false)return apkJob
@@ -148,12 +174,21 @@ class DistributionManager internal constructor(private val context:Context,val t
         apkRun.value=ApkDownload(release.code,phase,bytes,release.size.toLong())
     }
     private val apkArtifact get()=Regex("application-[0-9]+(?:-[a-zA-Z0-9]+\\.partial)?\\.apk")
-    internal suspend fun applyPreparedPlugins()=withContext(Dispatchers.IO){
+    internal fun pluginRestartState():PluginRestartState {
+        val snapshot=store.snapshot()
+        return PluginRestartState.from(snapshot,if(snapshot.has("installJob"))PackageInstaller(this).jobSummary().complete else false)
+    }
+    internal suspend fun applyPreparedPlugins():Boolean=withContext(Dispatchers.IO){
+        val snapshot=store.snapshot()
+        if(snapshot.optBoolean("bootPending"))return@withContext false
+        if(snapshot.optBoolean("needsBoot"))return@withContext true
+        if(pluginRestartState()!=PluginRestartState.READY)return@withContext false
         if(!store.restartRequired){
             val installer=PackageInstaller(this@DistributionManager)
             if(!store.snapshot().has("pending"))installer.stageReady(requireAll=true)
             installer.activate()
         }
+        store.snapshot().optBoolean("needsBoot")
     }
     private suspend fun transferApk(release:UpdateProtocol.Release,initial:ApkDownload){
         val file=apkFile(release)
@@ -164,7 +199,7 @@ class DistributionManager internal constructor(private val context:Context,val t
                 require(state.value.release==release){"Yeni sürüm bildirimi değişti"}
                 require(Build.VERSION.SDK_INT>=release.minSdk){"Bu Android sürümü yeni APK'yı desteklemiyor"}
                 check(store.directory.isDirectory||store.directory.mkdirs()){"APK indirme klasörü açılamadı"}
-                transport.downloadApkPart(release.url,partial,release.size){n->
+                transport.downloadApkPart(release.url,partial,release.size,restarted={apkRun.update{it.copy(restarted=true)}}){n->
                     apkRun.update{if(it.running)it.copy(phase=ApkDownloadPhase.DOWNLOADING,bytes=n)else it}
                 }
                 apkRun.value=initial.copy(phase=ApkDownloadPhase.VERIFYING,bytes=initial.total)
@@ -218,8 +253,29 @@ class DistributionManager internal constructor(private val context:Context,val t
     }
     suspend fun trust(probe:RepositoryProbe){
         UpdateProtocol.verify(probe.raw,probe.signature,probe.index.publicKey)
+        val policyRecord=probe.index.policy?.let{descriptor->
+            val saved=store.snapshot().getJSONObject("repositories").optJSONObject("${probe.fingerprint}/${probe.index.id}")
+            val cached=saved?.optJSONObject("networkPolicy")
+            if(cached!=null&&cached.getString("hash")==descriptor.hash&&cached.getLong("revision")==descriptor.revision){
+                CommonPolicyRuntime.policy(saved)
+                require(cached.getString("raw").toByteArray(Charsets.UTF_8).size==descriptor.size)
+                return@let JSONObject(cached.toString())
+            }
+            val base=probe.url.substringBeforeLast('/')+"/"
+            val raw=transport.bytes(base+descriptor.path,descriptor.size)
+            require(raw.size==descriptor.size&&UpdateProtocol.sha(raw)==descriptor.hash){"Ortak CDN listesi özeti eşleşmiyor"}
+            val signature=transport.bytes(base+descriptor.path.removeSuffix(".json")+".sig",2048).toString(Charsets.US_ASCII)
+            UpdateProtocol.verify(raw,signature,probe.index.publicKey)
+            val parsed=CommonNetworkPolicy.parse(raw)
+            require(parsed.revision==descriptor.revision){"Ortak CDN listesi revizyonu eşleşmiyor"}
+            JSONObject().put("raw",raw.toString(Charsets.UTF_8)).put("signature",signature).put("hash",descriptor.hash).put("revision",parsed.revision)
+        }
         val fp=probe.fingerprint;val id=probe.index.id;val repoKey="$fp/$id"
         store.commit{s->val repos=s.getJSONObject("repositories");val old=repos.optJSONObject(repoKey)
+            old?.optJSONObject("networkPolicy")?.let{previous->
+                require(policyRecord!=null&&policyRecord.getLong("revision")>=previous.getLong("revision")){"Eski ortak CDN politikası reddedildi"}
+                if(policyRecord.getLong("revision")==previous.getLong("revision"))require(policyRecord.getString("hash")==previous.getString("hash")){"Aynı CDN revizyonunda farklı içerik"}
+            }
             require(repos.length()<16||old!=null){"16 depo sınırına ulaşıldı"}
             require(old==null||old.getString("id")==id){"Yayıncı depo kimliği değişti"}
             require(old==null||probe.index.revision>=old.getInt("revision")){"Eski depo revizyonu reddedildi"}
@@ -228,12 +284,17 @@ class DistributionManager internal constructor(private val context:Context,val t
             old?.let{index(it).packages.forEach{e->versions.put(e.id+"@"+e.version,e.hash)}}
             probe.index.packages.forEach{e->val versionKey=e.id+"@"+e.version;require(!versions.has(versionKey)||versions.getString(versionKey)==e.hash){"Aynı paket sürümünün içeriği değiştirilemez"};versions.put(versionKey,e.hash)}
             repos.put(repoKey,JSONObject().put("key",repoKey).put("id",id).put("name",probe.index.name).put("fingerprint",fp).put("publicKey",probe.index.publicKey).put("url",probe.url).put("enabled",old?.optBoolean("enabled",true)?:true).put("revision",probe.index.revision).put("indexHash",UpdateProtocol.sha(probe.raw)).put("index",probe.raw.toString(Charsets.UTF_8)).put("signature",probe.signature).put("versionHashes",versions))
+            if(policyRecord!=null)repos.getJSONObject(repoKey).put("networkPolicy",policyRecord)
         }
+        val saved=store.snapshot()
+        val modules=saved.getJSONObject("packages").let{set->set.keys().asSequence().filter{set.getJSONObject(it).optBoolean("enabled",true)}.map{UpdateProtocol.module(set.getJSONObject(it).getString("manifest").toByteArray())}.toList()}
+        CommonPolicyRuntime.register(saved,modules)
     }
     suspend fun refresh(repoKey:String){val old=repositories().single{it.getString("key")==repoKey};val checking=RepositoryCheck(repoKey,old.getString("name"),CheckState.CHECKING)
         state.update{it.copy(repositoryChecks=it.repositoryChecks+(repoKey to checking))}
         try{val p=probe(old.getString("url"));require(p.fingerprint==old.getString("fingerprint")){"Yayıncı anahtarı değişti; yeni anahtara otomatik güvenilmedi"};trust(p)
-            state.update{it.copy(repositoryChecks=it.repositoryChecks+(repoKey to checking.copy(state=CheckState.CURRENT)))}}
+            val updated=p.index.policy?.revision?.let{it>(old.optJSONObject("networkPolicy")?.optLong("revision")?:0)}==true
+            state.update{it.copy(repositoryChecks=it.repositoryChecks+(repoKey to checking.copy(state=CheckState.CURRENT,policyUpdated=updated)))}}
         catch(e:CancellationException){state.update{it.copy(repositoryChecks=it.repositoryChecks+(repoKey to checking.copy(state=CheckState.CANCELLED)))};throw e}
         catch(e:Exception){state.update{it.copy(repositoryChecks=it.repositoryChecks+(repoKey to checking.copy(state=CheckState.FAILED,error=e.message.orEmpty())))};throw e}
     }

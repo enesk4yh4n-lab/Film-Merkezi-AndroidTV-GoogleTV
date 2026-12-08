@@ -20,6 +20,7 @@ internal class UpdateCenterView(private val activity:Activity,private val left:(
     private val advanced=homeButton("technical")
     private val applicationCard=HomeCard(R.string.updates_application,"application")
     private val repositoryCard=HomeCard(R.string.hub_my_repositories,"repositories")
+    private val policyCard=HomeCard(R.string.hub_network_policy,"policy")
     private val homeCards=LinearLayout(activity).apply{
         addView(applicationCard.root,LayoutParams(0,-2,3f).apply{marginEnd=u(7f)})
         addView(repositoryCard.root,LayoutParams(0,-2,2f))
@@ -46,6 +47,13 @@ internal class UpdateCenterView(private val activity:Activity,private val left:(
     private var pendingFocus=false
     var onBack:(()->Unit)?=null
     private fun u(v:Float)=ClassicUi.u(activity,v)
+    override fun dispatchKeyEvent(event:KeyEvent):Boolean {
+        if(event.action==KeyEvent.ACTION_DOWN&&event.keyCode in setOf(KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN)){
+            // A queued diff/scroll restoration must not undo a newer remote move.
+            focusRevision++;preferred=null;pendingFocus=false;restoreFocus=null
+        }
+        return super.dispatchKeyEvent(event)
+    }
     private fun homeButton(key:String)=ClassicUi.button(activity,""){homeActions.firstOrNull{it.key==key&&it.enabled}?.run?.invoke()}.apply{
         tag="updates:$key"
         setOnFocusChangeListener{v,focused->if(focused)resumeFocus=v.tag as? String}
@@ -130,6 +138,7 @@ internal class UpdateCenterView(private val activity:Activity,private val left:(
         orientation=VERTICAL;tag="update-center";setPadding(u(5f),u(9f),0,0)
         val heading=LinearLayout(activity).apply{gravity=Gravity.CENTER_VERTICAL;addView(title,LayoutParams(0,-2,1f));addView(advanced,LayoutParams(-2,u(32f)).apply{marginEnd=u(6f)});addView(back,LayoutParams(u(64f),u(32f)))}
         addView(heading);addView(homeCards,LayoutParams(-1,-2).apply{topMargin=u(7f)})
+        addView(policyCard.root,LayoutParams(-1,-2).apply{topMargin=u(6f)})
         addView(progress,LayoutParams(-1,u(3f)).apply{topMargin=u(6f)})
         addView(pluginsHeading,LayoutParams(-1,-2).apply{topMargin=u(8f)})
         addView(status,LayoutParams(-1,-2).apply{topMargin=u(5f);bottomMargin=u(7f)})
@@ -152,12 +161,19 @@ internal class UpdateCenterView(private val activity:Activity,private val left:(
         }}
         applicationCard.action.setOnKeyListener{_,code,event->cardDirection(code,event,false)}
         repositoryCard.action.setOnKeyListener{_,code,event->cardDirection(code,event,true)}
+        policyCard.action.setOnKeyListener{_,code,event->event.action==KeyEvent.ACTION_DOWN&&when(code){
+            KeyEvent.KEYCODE_DPAD_UP->focusCard()
+            KeyEvent.KEYCODE_DPAD_DOWN->focusFirstAction()||focusRow()
+            KeyEvent.KEYCODE_DPAD_LEFT->{left();true}
+            KeyEvent.KEYCODE_DPAD_RIGHT->true
+            else->false
+        }}
     }
     private fun cardDirection(code:Int,event:KeyEvent,repository:Boolean):Boolean {
         if(event.action!=KeyEvent.ACTION_DOWN)return false
         return when(code){
             KeyEvent.KEYCODE_DPAD_UP->if(repository)back.requestFocus()else advanced.requestFocus()
-            KeyEvent.KEYCODE_DPAD_DOWN->focusFirstAction()||focusRow()
+            KeyEvent.KEYCODE_DPAD_DOWN->if(policyCard.root.isShown)policyCard.action.requestFocus()else focusFirstAction()||focusRow()
             KeyEvent.KEYCODE_DPAD_LEFT->{if(!repository||!applicationCard.action.requestFocus())left();true}
             KeyEvent.KEYCODE_DPAD_RIGHT->{if(!repository)repositoryCard.action.requestFocus();true}
             else->false
@@ -170,7 +186,7 @@ internal class UpdateCenterView(private val activity:Activity,private val left:(
         if(hadFocus&&back.isShown)back.requestFocus()
         rendering++;pageId=value;val saved=positions[value];restoreScroll=saved?.scroll;restoreFocus=saved?.focus;resumeFocus=saved?.focus
         this.home=home;homeActions=emptyList()
-        homeCards.visibility=if(home)VISIBLE else GONE;advanced.visibility=homeCards.visibility;pluginsHeading.visibility=homeCards.visibility
+        homeCards.visibility=if(home)VISIBLE else GONE;policyCard.root.visibility=homeCards.visibility;advanced.visibility=homeCards.visibility;pluginsHeading.visibility=homeCards.visibility
         title.text=value;preferred=null;loading(false)
         progress.contentDescription=null;progress.progressTintList=null;progress.layoutParams=progress.layoutParams.apply{height=u(3f)}
         val count=rows.size;rows=emptyList();choose={};if(count>0)adapter.notifyItemRangeRemoved(0,count)
@@ -181,10 +197,12 @@ internal class UpdateCenterView(private val activity:Activity,private val left:(
             addView(actionBar,if(actionsOnTop)indexOfChild(list)else childCount)
         }
     }
-    fun homeCards(application:UpdateCard,repositories:UpdateCard,more:ClassicAction,repositoryFirst:Boolean){
+    fun homeCards(application:UpdateCard,repositories:UpdateCard,more:ClassicAction,repositoryFirst:Boolean,policy:UpdateCard?=null){
         preferRepository=repositoryFirst
-        homeActions=listOf(application.action,repositories.action,more)
+        homeActions=listOf(application.action,repositories.action,more)+listOfNotNull(policy?.action)
         applicationCard.bind(application);repositoryCard.bind(repositories);advanced.text=more.title
+        policyCard.root.visibility=if(policy==null)GONE else VISIBLE
+        policy?.let(policyCard::bind)
     }
     fun loading(value:Boolean){progress.isIndeterminate=true;progress.visibility=if(value)VISIBLE else GONE}
     fun message(value:String){status.text=value;status.visibility=if(value.isBlank())GONE else VISIBLE}
@@ -264,7 +282,7 @@ internal class UpdateCenterView(private val activity:Activity,private val left:(
     }
     private fun focusBack(){if(back.isShown)back.requestFocus()else up()}
     private fun focusCard()=home&&((preferRepository&&focusKey("updates:repositories"))||focusKey("updates:application")||focusKey("updates:repositories"))
-    private fun focusAboveRows(){if(!focusCard())focusBack()}
+    private fun focusAboveRows(){if(policyCard.root.isShown&&policyCard.action.requestFocus())return;if(!focusCard())focusBack()}
     private fun focusFirstAction()=actions.firstOrNull{it.enabled}?.let{focusKey("updates:"+it.key)}==true
     private fun focusRow(last:Boolean=false):Boolean {
         val row=if(last)rows.lastOrNull{it.enabled&&!it.header}else rows.firstOrNull{it.enabled&&!it.header}

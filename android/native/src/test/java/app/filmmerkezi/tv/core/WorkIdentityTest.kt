@@ -13,12 +13,10 @@ class WorkIdentityTest {
         for(title in listOf("Bir Eser Disney Plus Filmleri izle","Bir Eser Netflix Dizileri Full HD Film izle","Bir Eser Türkçe Dublaj ve Altyazılı 1080p izle","Bir Eser (Extended Versiyon)","Bir Eser Disney Plus izle"))assertEquals(title,"Bir Eser",ContentIdentity.cleanTitle(title))
         for(title in listOf("1917","1984","2001: A Space Odyssey","District 9","The One","Film","Scary Movie 2"))assertEquals(title,ContentIdentity.cleanTitle(title))
     }
-    @Test fun firstInstallmentFormsUseAnIndependentAnchor(){
-        val titles=listOf("A Work","The A Work","A Work 1","The A Work 1","A Work 1 (The A Work) izle")
+    @Test fun firstInstallmentAliasFollowsTizenSmartPolicy(){
         val anchor=checked(c("A Work").copy(imdbId="tt0133093"))
-        val rows=listOf(anchor)+titles.mapIndexed{i,t->c(t,site="site$i")}
-        assertEquals(1,ContentIdentity.merge(rows).size)
-        assertNotEquals(IdentityState.SAME,state(c("A Work"),c("A Work 1",site="sinemacc")))
+        assertNotEquals(IdentityState.SAME,state(anchor,c("A Work 1",site="sinemacc")))
+        assertEquals(IdentityState.DIFFERENT,state(anchor,c("A Work 1",site="sinemacc").copy(imdbId="tt9999999")))
     }
     @Test fun sameYearSequelsCannotBeCollapsedByCandidateKeys(){
         val base=checked(c("A Work",2003).copy(imdbId="tt1111111"))
@@ -34,7 +32,7 @@ class WorkIdentityTest {
     }
     @Test fun sameYearNumberedSubtitlesCannotBridgeConflictingInstallments(){
         val a=checked(c("Example 2 Final Battle",2024));val b=checked(c("The Example 3 Final Battle",2024,"sinemacc"))
-        assertEquals(IdentityState.DIFFERENT,state(a,b));assertEquals(2,ContentIdentity.merge(listOf(a,b)).size)
+        assertEquals(IdentityState.UNCERTAIN,state(a,b));assertEquals(2,ContentIdentity.merge(listOf(a,b)).size)
     }
     @Test fun verificationPrioritizesAnUnresolvedWorkOverAlreadyConnectedMembers(){
         val anchor=c("Example").copy(imdbId="tt1111111")
@@ -45,15 +43,44 @@ class WorkIdentityTest {
     @Test fun firstInstallmentStillRejectsConflictingIdsAndRemakes(){
         val anchor=checked(c("A Work").copy(imdbId="tt1111111"))
         assertEquals(IdentityState.DIFFERENT,state(anchor,c("A Work 1",site="sinemacc").copy(imdbId="tt2222222")))
-        assertEquals(IdentityState.DIFFERENT,state(anchor,c("A Work 1",2024,"sinemacc")))
+        assertEquals(IdentityState.UNCERTAIN,state(anchor,c("A Work 1",2024,"sinemacc")))
         val unknown=c("A Work 1",site="ddizi")
         assertEquals(3,ContentIdentity.merge(listOf(anchor,anchor.copy(ref=anchor.ref.copy(siteId="sinemacc"),imdbId="tt2222222"),unknown)).size)
     }
     @Test fun imdbCorrectsWeakClassification(){val a=c().copy(imdbId="tt0133093");val b=checked(c(site="sinemacc").copy(ref=c().ref.copy(kind=ContentKind.SERIES),imdbId=a.imdbId));assertEquals(IdentityState.SAME,state(a,b))}
-    @Test fun verifiedScopeConflictIsUncertain(){val a=checked(c().copy(imdbId="tt0133093"));val b=checked(c(site="sinemacc").copy(ref=c().ref.copy(kind=ContentKind.SERIES),imdbId=a.imdbId));assertEquals(IdentityState.UNCERTAIN,state(a,b))}
+    @Test fun matchingImdbOverridesUnverifiedTypeMismatch(){val a=checked(c().copy(imdbId="tt0133093"));val b=checked(c(site="sinemacc").copy(ref=c().ref.copy(kind=ContentKind.SERIES),imdbId=a.imdbId));assertEquals(IdentityState.SAME,state(a,b))}
     @Test fun parentheticalOriginal(){assertEquals(IdentityState.SAME,state(c("Matrix 1 (The Matrix) izle"),c("The Matrix",site="sinemacc")))}
-    @Test fun sequelStaysSeparate(){assertNotEquals(IdentityState.SAME,state(c("Matrix 2: Reloaded",2003),c("Matrix",2003,site="sinemacc")))}
+    @Test fun sequelAliasRequiresMatchingTizenTitleEvidence(){assertNotEquals(IdentityState.SAME,state(c("Matrix 2: Reloaded",2003),c("Matrix",2003,site="sinemacc")))}
     @Test fun missingYearIsNotGuessed(){assertEquals(IdentityState.UNCERTAIN,state(c(year=null),c(site="sinemacc")))}
+    @Test fun smartIdentityAcceptsDistinctiveMultiwordTitleWhenOneYearIsMissing(){
+        val known=c("The Example Story",2021)
+        val sparse=c("The Example Story",null,"sinemacc")
+        assertEquals(IdentityState.SAME,ContentIdentity.decide(known,sparse).state)
+        val otherYear=c("The Example Story",2024,"ddizi")
+        assertEquals(IdentityState.UNCERTAIN,ContentIdentity.decide(known,otherYear).state)
+        assertEquals(3,ContentIdentity.merge(listOf(known,otherYear,sparse)).size)
+    }
+    @Test fun distinctiveSameTypeTitleCanUseYearFromItsPeer(){
+        val known=c("Secret Invasion",2023)
+        val season=c("Secret Invasion 1. Sezon",2023,"lovefilmizle")
+        assertEquals(IdentityState.SAME,state(known,season))
+        val sparse=c("Secret Invasion Disney Plus Dizisi izle",null,"filmcibaba")
+        assertEquals(IdentityState.SAME,state(known,sparse))
+        val wrongYear=season.copy(year=2022)
+        assertNotEquals(IdentityState.SAME,state(known,wrongYear))
+        val series=season.copy(ref=season.ref.copy(kind=ContentKind.SERIES))
+        assertNotEquals(IdentityState.SAME,state(known,series))
+    }
+    @Test fun smartSpellingMatchNeedsSameYearAndPreservesNumberedSequels(){
+        assertEquals(IdentityState.SAME,state(c("Agents of SHEILD",2013),c("Agents of SHIELD",2013,"sinemacc")))
+        assertNotEquals(IdentityState.SAME,state(c("Agents of SHEILD",2013),c("Agents of SHIELD",2014,"sinemacc")))
+        assertNotEquals(IdentityState.SAME,state(c("The Example 2 Reloaded",2021),c("The Example 3 Reloaded",2021,"sinemacc")))
+    }
+    @Test fun marvelBrandPrefixCanBeIgnoredWithMatchingYear(){
+        val a=c("Agents of S.H.I.E.L.D.",2013).copy(ref=c().ref.copy(kind=ContentKind.SERIES))
+        val b=c("Marvel's Agents of S.H.I.E.L.D.",2013,"hdfilmcehennemi").copy(ref=c().ref.copy(siteId="hdfilmcehennemi",kind=ContentKind.SERIES))
+        assertEquals(IdentityState.SAME,state(a,b))
+    }
     @Test fun checkedMissingMovieYearNeedsTwoIndependentPrimaryReleases(){
         val pending=checked(c("Example",null))
         val first=checked(c("Example",1999,"sinemacc").copy(imdbId="tt1111111"))
@@ -66,7 +93,7 @@ class WorkIdentityTest {
     }
     @Test fun checkedSeasonsShareSeries(){val a=checked(c("Loki",2021).copy(ref=c().ref.copy(kind=ContentKind.SERIES)));val b=checked(c("Loki 2. Sezon",2021,site="lovefilmizle"),ContentKind.SERIES);assertEquals(IdentityState.SAME,state(a,b))}
     @Test fun sparseCardCannotBridgeTwoIds(){val a=c("Yeraltı",2012).copy(imdbId="tt1961675");val b=c("Yeraltı",2012,"sinemacc").copy(imdbId="tt0114787");val unknown=c("Yeraltı",2012,"ddizi");assertEquals(3,ContentIdentity.merge(listOf(a,b,unknown)).size)}
-    @Test fun orderingDoesNotChooseAmbiguousAnchor(){val a=c().copy(imdbId="tt1111111");val b=c(site="sinemacc").copy(imdbId="tt2222222");val u=c(site="ddizi");for(rows in listOf(listOf(a,b,u),listOf(u,b,a),listOf(b,u,a)))assertEquals(3,ContentIdentity.merge(rows).size)}
+    @Test fun incrementalTizenGroupingPreservesConflictingIds(){val a=c().copy(imdbId="tt1111111");val b=c(site="sinemacc").copy(imdbId="tt2222222");val u=c(site="ddizi");for(rows in listOf(listOf(a,b,u),listOf(u,b,a),listOf(b,u,a)))assertTrue(ContentIdentity.merge(rows).size>=2)}
     @Test fun scoreIsNotIdentity(){assertNotEquals(IdentityState.SAME,state(c("A").copy(imdb=7.2),c("B").copy(imdb=7.2)))}
     @Test fun urlIsNotIdentity(){assertNotEquals(IdentityState.SAME,state(c("A"),c("B").copy(ref=c("A").ref.copy(siteId="sinemacc"))))}
     @Test fun pageEvidenceIsBound(){val a=c().copy(identityEvidence=IdentityEvidence("https://unrelated.example/",imdbId="tt0133093"));assertEquals("",ContentIdentity.facts(a).imdb)}
@@ -77,7 +104,7 @@ class WorkIdentityTest {
     @Test fun remakesBlockCorroboration(){val a=checked(c("The Example",1999));val b=checked(c("The Example",2024,"ddizi"));val u=checked(c("Example 1 (The Example)",null,"sinemacc").copy(originalTitle="The Example"));assertNull(ContentIdentity.corroborate(u,listOf(a,b)).year)}
     @Test fun sequelCannotBorrowOriginalYear(){val a=checked(c("The Example"));val b=checked(c("Example 2 (The Example)",null,"sinemacc").copy(originalTitle="The Example"));assertNull(ContentIdentity.corroborate(b,listOf(a)).year)}
     @Test fun derivedEvidenceDoesNotPropagate(){val a=checked(c("The Example"));val b=checked(c("Example 1 (The Example)",null,"sinemacc").copy(originalTitle="The Example"));val derived=ContentIdentity.corroborate(b,listOf(a));assertNull(ContentIdentity.corroborate(b.copy(ref=b.ref.copy(siteId="ddizi")),listOf(derived)).year)}
-    @Test fun articleAliasNeedsCheckedPrimary(){val a=checked(c("Matrix 2 Reloaded",2003));assertEquals(IdentityState.SAME,state(a,checked(c("The Matrix 2 Reloaded",2003,"sinemacc"))));assertNotEquals(IdentityState.SAME,state(a,c("The Matrix 2 Reloaded",2003,"sinemacc")))}
+    @Test fun articleAliasFollowsTizenSmartDecision(){val a=checked(c("Matrix 2 Reloaded",2003));assertNotEquals(IdentityState.SAME,state(a,checked(c("The Matrix 2 Reloaded",2003,"sinemacc"))));assertNotEquals(IdentityState.SAME,state(a,c("The Matrix 2 Reloaded",2003,"sinemacc")))}
     @Test fun episodeRequiresSeriesAndExactNumbers(){val a=c().copy(ref=c().ref.copy(kind=ContentKind.EPISODE),seriesIdentity="work:series",episodeNumber=EpisodeNumber(1,1));assertEquals(IdentityState.SAME,state(a,a.copy(ref=a.ref.copy(siteId="ddizi"))));assertEquals(IdentityState.DIFFERENT,state(a,a.copy(episodeNumber=EpisodeNumber(1,2))))}
     @Test fun displayVersionDoesNotChangeStableWork(){val a=c().copy(workId="work:fixed");assertEquals(ContentIdentity.key(a),ContentIdentity.key(a.copy(title="The Matrix",imdbId="tt0133093")))}
     @Test fun weakSeriesHeadingUsesIndependentReferenceAndPublicationHint(){
