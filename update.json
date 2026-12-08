@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packageName": "app.filmmerkezi.tv",
-  "versionCode": 47,
-  "versionName": "0.13.8",
+  "versionCode": 48,
+  "versionName": "0.13.9",
   "minSdk": 23,
-  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.8/Film-Merkezi-Android-TV-0.13.8.apk",
+  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.9/Film-Merkezi-Android-TV-0.13.9.apk",
   "size": 7629370,
-  "sha256": "a239f58cd025656010d73648321b7c10964fc5769afcf0a84d448c9f6f7a5fa7",
+  "sha256": "7696cdde90a94fe7af2ddeae76293a082f359864342f5fcdd02aa2fe2ebddc51",
   "certificateSha256": "73753d46c206a8f651067541b12f5e038a5d207cca4bee21f8f984a27ed197ed",
-  "notes": "- Katalog önbelleği, sayfa geçişleri ve afiş yüklemesi iyileştirildi.\n- Oynatma kaynağı kurtarma ve gömülü oynatıcı temizliği geliştirildi.\n- Eklentiler tek P paketi ve ortak ağ politikasıyla yenilendi.\n\nFilm Merkezi 0.13.8 veya üzerini yükleyin. Eski P/R eklentilerini kaldırın, eklenti deposunu yenileyin ve yeni P paketlerini kurun. İzleme kayıtlarınız korunur."
+  "notes": "- P004 ve P009 katalog yolları güncellendi.\n- P009 ve P012 erişim başlıkları düzeltildi; P012 bölüm eşleştirmesi iyileştirildi.\n- P004, P009 ve P012 eklentilerini Güncelleme Merkezi'nden güncelleyin."
 }
