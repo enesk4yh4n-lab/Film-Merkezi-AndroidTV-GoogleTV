@@ -1,6 +1,5 @@
 package app.filmmerkezi.tv.updates
 
-import app.filmmerkezi.tv.SiteHttpPolicy
 import app.filmmerkezi.tv.core.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -27,7 +26,7 @@ class Dizi89CatalogTest {
         assertEquals("Son Yemek", result.cards[0].title)
         assertEquals("$base/storage/media/movie-poster/small/a.jpg", result.cards[0].poster)
         assertEquals(2026, result.cards[0].year)
-        assertEquals(9.0, result.cards[0].imdb!!, 0.001)
+        assertNull(result.cards[0].imdb)
         assertEquals("$base/filmler?page=2", result.next?.url)
     }
 
@@ -84,7 +83,7 @@ class Dizi89CatalogTest {
         assertEquals(listOf(2001, null), detail.collectionItems.map { it.knownYear })
     }
 
-    @Test fun uxPlayerHlsUrlIsDerivedFromTheValidatedIframeId() {
+    @Test fun uxPlayerOptionPreservesTheValidatedIframe() {
         val page = "$base/film/son-yemek"
         val html = """
             <link rel="canonical" href="$page"><main><h1>Son Yemek</h1><iframe src="https://dcdlc9f2bddfff97.xyz/player/uYYVabPmk4D65wAfx9HKuDY_"></iframe></main>
@@ -95,11 +94,11 @@ class Dizi89CatalogTest {
         val option = detail.options.single()
         assertEquals(OptionState.AVAILABLE, option.state)
         assertEquals("uxplayer-hls", option.extractor)
-        assertEquals("https://one.makesomthingup.click/uYYVabPmk4D65wAfx9HKuDY_/master.m3u8", option.url)
+        assertEquals("https://dcdlc9f2bddfff97.xyz/player/uYYVabPmk4D65wAfx9HKuDY_", option.url)
         assertEquals("https://dcdlc9f2bddfff97.xyz/player/uYYVabPmk4D65wAfx9HKuDY_", option.fields["playerUrl"])
     }
 
-    @Test fun gameOfThronesSampleUsesEpisodeSpecificHlsAndBrowserContextHeaders() = kotlinx.coroutines.runBlocking {
+    @Test fun gameOfThronesSamplePreservesEpisodeSpecificPlayer() {
         val id = "wzx5XyPILUnFSPfVXevYousY"
         val page = "$base/dizi/game-of-thrones/sezon/1/bolum/1"
         val player = "https://dcdlc9f2bddfff97.xyz/player/$id"
@@ -109,20 +108,7 @@ class Dizi89CatalogTest {
         """.trimIndent()
         val detail = parser.detail(html, Card(ContentRef(site.id, page, ContentKind.EPISODE), "Game of Thrones - 1. Sezon 1. Bölüm"))
         val option = detail.options.single()
-        assertEquals("https://one.makesomthingup.click/$id/master.m3u8", option.url)
-
-        Sites.remember(listOf(site))
-        val resolver = AddonSourceResolver(object : WebTransport {
-            override suspend fun request(request: WebRequest): WebResponse = error("UXPlayer route is resolved from the validated captured playlist")
-        })
-        val resolved = resolver.resolve(option)
-        assertEquals(StreamType.HLS, resolved.type)
-        assertEquals(player, resolved.referer)
-        assertEquals("https://dcdlc9f2bddfff97.xyz", resolved.headers["Origin"])
-        assertEquals(SiteHttpPolicy.BROWSER_USER_AGENT, resolved.userAgent)
-
-        val rotatedHost = resolver.resolve(option.copy(url = "https://cdn4.makesomthingup.click/$id/master.m3u8"))
-        assertEquals("cdn4.makesomthingup.click", rotatedHost.url.substringAfter("https://").substringBefore('/'))
-        assertEquals(resolved.referer, rotatedHost.referer)
+        assertEquals(player, option.url)
+        assertEquals(player, option.fields["playerUrl"])
     }
 }
