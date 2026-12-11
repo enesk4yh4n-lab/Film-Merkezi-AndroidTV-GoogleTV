@@ -1,6 +1,7 @@
 package app.filmmerkezi.tv.updates
 
 import app.filmmerkezi.tv.core.Sites
+import app.filmmerkezi.tv.core.EmbeddedPlaybackPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -10,6 +11,42 @@ import java.security.Signature
 import java.util.Base64
 
 class EmbeddedPlaybackManifestTest {
+    @Test fun interactiveEpisodePolicyOnlyAcceptsProviderEpisodeAndHlsFamily() {
+        val manifest = JSONObject("""{"id":"p018","browserPlaybackOrigin":"https://liderfilmizle.vip",
+            "embeddedPlayback":{"profile":"interactive-episode-hls-v1","commonNetwork":true,
+            "mediaPathPrefix":"/hls2/","playlistQuery":"t"}}""")
+        val policy = checkNotNull(EmbeddedPlaybackPolicy.fromManifest(manifest))
+        assertTrue(policy.interactive)
+        assertTrue(policy.acceptsPlayer("https://liderfilmizle.vip/dizi/example/sezon-1/bolum-10"))
+        assertFalse(policy.acceptsPlayer("https://liderfilmizle.vip/dizi/example/sezon-1/bolum-10?test=1"))
+        assertFalse(policy.acceptsPlayer("https://liderfilmizle.vip/film/example"))
+        assertFalse(policy.acceptsPlayer("https://other.example/dizi/example/sezon-1/bolum-10"))
+        assertTrue(policy.isMasterPath("/hls2/fixture/master.m3u8"))
+        assertFalse(policy.isMasterPath("/hls2/fixture/index-v1.m3u8"))
+        assertFalse(policy.allowsMedia("https", "diziroom.com", "/hls2/fixture/master.m3u8"))
+        assertFalse(policy.allowsMedia("https", "o3zr.uk-traffic-076.com.example", "/hls2/fixture/master.m3u8"))
+        assertThrows(IllegalArgumentException::class.java) { EmbeddedPlaybackPolicy.fromManifest(manifest.put("id", "p016")) }
+    }
+
+    @Test fun standaloneRecipeLimitsTheEntryAndPostSuffix() {
+        val site = JSONObject("""
+            {"browserPlaybackOrigin":"https://player.example.com","embeddedPlayback":{
+              "profile":"browser-hls-v1","commonNetwork":true,"mediaPathPrefix":"/videos/",
+              "recipe":{"entryPath":"/v/","pathIsPrefix":true,"queryKeys":[],"playlistFile":"master.m3u8",
+                        "sameOriginPostSuffix":"/stream","script":"void 0"}}}
+        """.trimIndent())
+        val policy = checkNotNull(EmbeddedPlaybackPolicy.fromManifest(site))
+        assertTrue(policy.acceptsPlayer("https://player.example.com/v/episode-1"))
+        assertFalse(policy.acceptsPlayer("https://player.example.com/v/episode-1/stream"))
+        assertFalse(policy.acceptsPlayer("https://player.example.com/v/episode-1?extra=true"))
+        assertEquals("/stream", policy.recipe?.postSuffix)
+        val recipe = site.getJSONObject("embeddedPlayback").getJSONObject("recipe")
+        for (path in listOf("/../api", "//other.example", "/stream?redirect=1")) {
+            recipe.put("sameOriginPostSuffix", path)
+            assertThrows(IllegalArgumentException::class.java) { EmbeddedPlaybackPolicy.fromManifest(site) }
+        }
+    }
+
     private fun module() = JSONObject("""
         {"schemaVersion":1,"platform":"android","runtime":"kotlin-dex-v1","sdkMin":1,"sdkMax":2,
          "id":"test-site","version":"1.0.0","type":"site","name":"Test site","entryClass":"app.filmmerkezi.addon.Example",
@@ -22,6 +59,7 @@ class EmbeddedPlaybackManifestTest {
         {"profile":"jwplayer-hls-v1","mediaOrigins":["https://*.example.net","https://player.example.com"],
          "mediaPathPrefix":"/streams/videos/","playlistQuery":"token"}
     """.trimIndent())
+
 
     @Test fun legacyPackageKeepsItsBrowserOriginWithoutActivatingEmbeddedPlayback() {
         val parsed = UpdateProtocol.module(module().toString().toByteArray())
@@ -85,5 +123,22 @@ class EmbeddedPlaybackManifestTest {
         } finally {
             Sites.installed(before)
         }
+    }
+
+    @Test fun dailymotionProfileIsLimitedToIzle7PlayerAndManifestRoute() {
+        val policy = checkNotNull(EmbeddedPlaybackPolicy.fromManifest(JSONObject("""
+            {"browserPlaybackOrigin":"https://geo.dailymotion.com","embeddedPlayback":{
+              "profile":"dailymotion-hls-v1","mediaPathPrefix":"/cdn/manifest/video/","commonNetwork":true}}
+        """.trimIndent())))
+        val embedder = "https://www.izle7.com/kanal7/izle-82001-arafta-100-bolum-final-21-nisan-sali.html"
+        assertTrue(policy.acceptsPlayer(
+            "https://geo.dailymotion.com/player/x7tmt.html?video=k4pb9VrJdjckDjFCKGm&embedder=" + java.net.URLEncoder.encode(embedder, "UTF-8")))
+        assertFalse(policy.acceptsPlayer(
+            "https://geo.dailymotion.com/player/x7tmt.html?video=k4pb9VrJdjckDjFCKGm&embedder=https%3A%2F%2Fevil.example%2Fepisode"))
+        assertFalse(policy.acceptsPlayer(
+            "https://geo.dailymotion.com/player/x7tmt.html?video=k4pb9VrJdjckDjFCKGm&video=other&embedder=" + java.net.URLEncoder.encode(embedder, "UTF-8")))
+        assertTrue(policy.isMasterPath("/cdn/manifest/video/xa66zq2.m3u8"))
+        assertFalse(policy.isMasterPath("/cdn/manifest/video/../../master.m3u8"))
+        assertFalse(policy.isMasterPath("/cdn/manifest/video/xa66zq2.m3u8/child"))
     }
 }

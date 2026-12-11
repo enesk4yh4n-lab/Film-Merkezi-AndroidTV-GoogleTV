@@ -50,8 +50,25 @@ class NativeSiteProvider(private val template:SiteSpec,private val network:WebTr
         return CatalogContent.catalog(PluginWire.page(invoke("suggest",JSONObject().put("query",query)))).cards.take(8)
     }
     override suspend fun browse(kind:ContentKind,next:PageCursor?)=CatalogContent.forKind(PluginWire.page(invoke("browse",JSONObject().put("kind",kind.name).put("next",next?.let(Contracts::cursor)?:JSONObject.NULL))),kind)
+    /** Explicit episode archives are not catalog cards and must bypass series projection. */
+    internal suspend fun episodeArchive(parent:Card,next:PageCursor?):CatalogPage {
+        require(Sites.supportsUnnumberedArchives(site.id)&&parent.ref.siteId==site.id&&parent.ref.kind==ContentKind.SERIES)
+        val cursor=next?:PageCursor(site.id,parent.ref.pageUrl,1)
+        require(cursor.siteId==site.id&&site.catalogUrl(cursor.url)?.substringBefore('?')==parent.ref.pageUrl.substringBefore('?'))
+        return PluginWire.page(invoke("browse",JSONObject().put("kind",ContentKind.SERIES.name).put("next",Contracts.cursor(cursor))))
+    }
     override suspend fun detail(card: Card): Detail {
         val detail = AdultContent.declaredDescription(PluginWire.detail(invoke("detail", JSONObject().put("card", Contracts.card(card)))))
+        val browser = Sites.embeddedPlayback(site.id)
+        if (browser?.recipe != null) {
+            return detail.copy(options = detail.options.map { option ->
+                if (option.state == OptionState.UNSUPPORTED && option.content.siteId == site.id &&
+                    browser.acceptsPlayer(option.url)) {
+                    option.copy(state = OptionState.AVAILABLE, reason = "", fields = option.fields + ("preparation" to "browser-v1"))
+                } else option
+            })
+        }
+        if (Sites.standalone(site.id)) return detail
         return when (site.id) {
             "ddizi", "p012" -> detail.copy(options = YoutubeStreams.withHlsOptions(detail.options))
             else -> detail

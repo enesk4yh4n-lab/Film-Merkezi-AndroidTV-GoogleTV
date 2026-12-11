@@ -1,5 +1,6 @@
 package app.filmmerkezi.tv.core
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.*
 
 /** Internal native adapter compatibility v1. Public third-party SDK stays JSON-only. */
@@ -30,8 +31,24 @@ object PluginWire {
     }
     fun detail(v:Detail)=Contracts.detail(v).put("cast",JSONArray(v.cast)).put("duration",v.duration).put("episodes",JSONArray(v.episodes.map(::episode))).put("collectionItems",JSONArray(v.collectionItems.map{JSONObject().put("title",it.title).put("year",it.knownYear?:JSONObject.NULL).put("ordinal",it.ordinal).put("aliases",JSONArray(it.aliases))})).put("seasons",JSONArray(v.seasons))
     fun detail(o:JSONObject)=Detail(Contracts.readCard(o.getJSONObject("card")),o.optString("description"),o.strings("genres"),o.strings("cast"),o.optString("duration"),o.items("episodes").map(::episode),o.strings("episodePages"),o.items("options").map(::option),o.optJSONObject("episodesNext")?.let(::cursor),o.items("collectionItems").mapIndexed{i,v->CollectionEntry(v.optInt("ordinal",i+1),v.getString("title"),v.optInt("year").takeIf{it in 1888..2100}?:0,v.strings("aliases"))},o.optJSONArray("seasons")?.let{a->(0 until a.length()).map{a.getInt(it)}}?:emptyList())
-    fun source(o:JSONObject):ResolvedSource {
+    fun source(o:JSONObject):ResolvedSource = readSource(o, allowParts = true)
+    private fun readSource(o:JSONObject, allowParts:Boolean):ResolvedSource {
         fun audio(a:JSONObject)=MediaAudio(a.getString("url"),a.optString("language"),a.optString("label"),a.optString("mimeType","audio/mp4"))
-        return ResolvedSource(o.getString("id"),o.getString("label"),o.getString("url"),StreamType.valueOf(o.getString("type").uppercase()),o.optString("referer"),o.optString("userAgent"),o.optString("cookie"),o.map("headers"),o.items("subtitles").map{Subtitle(it.getString("url"),it.optString("label"),it.optString("language"),it.optString("format","vtt"))},o.strings("playbackRequirements").toSet(),o.optJSONObject("mediaProfile")?.let{MediaProfile(it.optString("videoCodec").ifBlank{null},it.optString("audioCodec").ifBlank{null},it.optInt("width").takeIf{n->n>0},it.optInt("height").takeIf{n->n>0})},o.optLong("expiresAt").takeIf{it>0},o.items("audioStreams").map(::audio),o.items("variants").map{MediaVariant(it.getString("id"),it.getString("url"),it.getInt("height"),it.optInt("width"),it.items("audioStreams").map(::audio),it.optString("codec"),it.optInt("fps"),it.optString("mimeType","video/mp4")).also{v->v.bitrate=it.optInt("bitrate").coerceAtLeast(0)}},o.items("sessionCookies").map{SessionCookie(it.getString("name"),it.getString("value"),it.getString("domain"),it.getString("path"),it.getLong("expiresAt"),it.getBoolean("secure"),it.getBoolean("httpOnly"),it.getBoolean("hostOnly"))}).also{it.navigation=o.optJSONObject("navigation")}
+        return ResolvedSource(o.getString("id"),o.getString("label"),o.getString("url"),StreamType.valueOf(o.getString("type").uppercase()),o.optString("referer"),o.optString("userAgent"),o.optString("cookie"),o.map("headers"),o.items("subtitles").map{Subtitle(it.getString("url"),it.optString("label"),it.optString("language"),it.optString("format","vtt"))},o.strings("playbackRequirements").toSet(),o.optJSONObject("mediaProfile")?.let{MediaProfile(it.optString("videoCodec").ifBlank{null},it.optString("audioCodec").ifBlank{null},it.optInt("width").takeIf{n->n>0},it.optInt("height").takeIf{n->n>0})},o.optLong("expiresAt").takeIf{it>0},o.items("audioStreams").map(::audio),o.items("variants").map{MediaVariant(it.getString("id"),it.getString("url"),it.getInt("height"),it.optInt("width"),it.items("audioStreams").map(::audio),it.optString("codec"),it.optInt("fps"),it.optString("mimeType","video/mp4")).also{v->v.bitrate=it.optInt("bitrate").coerceAtLeast(0)}},o.items("sessionCookies").map{SessionCookie(it.getString("name"),it.getString("value"),it.getString("domain"),it.getString("path"),it.getLong("expiresAt"),it.getBoolean("secure"),it.getBoolean("httpOnly"),it.getBoolean("hostOnly"))}).also { source ->
+            source.navigation = o.optJSONObject("navigation")
+            if (o.has("followingParts")) {
+                val rows = o.getJSONArray("followingParts")
+                require(allowParts && rows.length() in 1..11)
+                val following = (0 until rows.length()).map { readSource(rows.getJSONObject(it), allowParts = false) }
+                val parts = listOf(source) + following
+                require(parts.all { part ->
+                    val url = part.url.toHttpUrlOrNull()
+                    part.id == source.id && part.type == StreamType.HLS && part.variants.isEmpty() &&
+                        part.audioStreams.isEmpty() && part.expiresAt == null && url?.isHttps == true &&
+                        url.username.isEmpty() && url.password.isEmpty()
+                } && parts.distinctBy { it.url }.size == parts.size)
+                source.followingParts = following
+            }
+        }
     }
 }

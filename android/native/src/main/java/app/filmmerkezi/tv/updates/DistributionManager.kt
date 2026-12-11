@@ -52,7 +52,7 @@ class DistributionManager internal constructor(private val context:Context,val t
         restartPromptShown=false
         val toRecord=plan?:unrecordedInstall
         unrecordedInstall=toRecord
-        val planned=toRecord?.count{it.manifest.type=="site"}?:0
+        val planned=toRecord?.count{UpdateProtocol.isInstallable(it.manifest.type)}?:0
         installRun.value=PluginInstallRun(busy=true,plannedProviders=planned)
         scope.launch{
             val installer=PackageInstaller(this@DistributionManager)
@@ -247,7 +247,11 @@ class DistributionManager internal constructor(private val context:Context,val t
         s.getJSONObject("repositories").remove(key)
     }}
     suspend fun probe(value:String):RepositoryProbe {
-        val url=discovery.repository(value);val raw=transport.bytes(url,UpdateProtocol.INDEX_LIMIT);val index=UpdateProtocol.index(raw)
+        val url=discovery.repository(value)
+        return readProbe(url,transport.bytes(url,UpdateProtocol.INDEX_LIMIT))
+    }
+    private suspend fun readProbe(url:String,raw:ByteArray):RepositoryProbe {
+        val index=UpdateProtocol.index(raw)
         val signature=transport.bytes(url.removeSuffix(".json")+".sig",2048).toString(Charsets.US_ASCII);UpdateProtocol.verify(raw,signature,index.publicKey)
         return RepositoryProbe(url,raw,signature,index)
     }
@@ -278,6 +282,8 @@ class DistributionManager internal constructor(private val context:Context,val t
             }
             require(repos.length()<16||old!=null){"16 depo sınırına ulaşıldı"}
             require(old==null||old.getString("id")==id){"Yayıncı depo kimliği değişti"}
+            require(old==null||(probe.index.schema==UpdateProtocol.IPTV_SCHEMA)==(index(old).schema==UpdateProtocol.IPTV_SCHEMA)){"Depo türü değiştirilemez"}
+            require(old==null||probe.index.schema>=index(old).schema){"Eski depo paket biçimi reddedildi"}
             require(old==null||probe.index.revision>=old.getInt("revision")){"Eski depo revizyonu reddedildi"}
             if(old!=null&&probe.index.revision==old.getInt("revision"))require(old.getString("indexHash")==UpdateProtocol.sha(probe.raw)){"Depo revizyonu çelişiyor"}
             val versions=old?.optJSONObject("versionHashes")?:JSONObject()
@@ -285,6 +291,7 @@ class DistributionManager internal constructor(private val context:Context,val t
             probe.index.packages.forEach{e->val versionKey=e.id+"@"+e.version;require(!versions.has(versionKey)||versions.getString(versionKey)==e.hash){"Aynı paket sürümünün içeriği değiştirilemez"};versions.put(versionKey,e.hash)}
             repos.put(repoKey,JSONObject().put("key",repoKey).put("id",id).put("name",probe.index.name).put("fingerprint",fp).put("publicKey",probe.index.publicKey).put("url",probe.url).put("enabled",old?.optBoolean("enabled",true)?:true).put("revision",probe.index.revision).put("indexHash",UpdateProtocol.sha(probe.raw)).put("index",probe.raw.toString(Charsets.UTF_8)).put("signature",probe.signature).put("versionHashes",versions))
             if(policyRecord!=null)repos.getJSONObject(repoKey).put("networkPolicy",policyRecord)
+            if(probe.index.schema==UpdateProtocol.IPTV_SCHEMA)repos.getJSONObject(repoKey).put("iptvRepository",true)
         }
         val saved=store.snapshot()
         val modules=saved.getJSONObject("packages").let{set->set.keys().asSequence().filter{set.getJSONObject(it).optBoolean("enabled",true)}.map{UpdateProtocol.module(set.getJSONObject(it).getString("manifest").toByteArray())}.toList()}
@@ -292,11 +299,25 @@ class DistributionManager internal constructor(private val context:Context,val t
     }
     suspend fun refresh(repoKey:String){val old=repositories().single{it.getString("key")==repoKey};val checking=RepositoryCheck(repoKey,old.getString("name"),CheckState.CHECKING)
         state.update{it.copy(repositoryChecks=it.repositoryChecks+(repoKey to checking))}
-        try{val p=probe(old.getString("url"));require(p.fingerprint==old.getString("fingerprint")){"Yayıncı anahtarı değişti; yeni anahtara otomatik güvenilmedi"};trust(p)
+        try{val p=probeRefresh(old);trust(p)
             val updated=p.index.policy?.revision?.let{it>(old.optJSONObject("networkPolicy")?.optLong("revision")?:0)}==true
             state.update{it.copy(repositoryChecks=it.repositoryChecks+(repoKey to checking.copy(state=CheckState.CURRENT,policyUpdated=updated)))}}
         catch(e:CancellationException){state.update{it.copy(repositoryChecks=it.repositoryChecks+(repoKey to checking.copy(state=CheckState.CANCELLED)))};throw e}
         catch(e:Exception){state.update{it.copy(repositoryChecks=it.repositoryChecks+(repoKey to checking.copy(state=CheckState.FAILED,error=e.message.orEmpty())))};throw e}
+    }
+    private suspend fun probeRefresh(old:JSONObject):RepositoryProbe {
+        val url=old.getString("url")
+        val previous=index(old)
+        val next=if(previous.schema<3) {
+            val candidate=standaloneIndexUrl(url)
+            val raw=try { transport.bytes(candidate,UpdateProtocol.INDEX_LIMIT) }
+            catch(e:UpdateHttpFailure){if(e.code==404)null else throw e}
+            val upgrade=raw?.let { readProbe(candidate,it) }
+            if(upgrade!=null) require(upgrade.index.schema==3){"Geçiş dizininde bağımsız eklenti indeksi bulunamadı."}
+            upgrade?:probe(url)
+        }else probe(url)
+        require(next.fingerprint==old.getString("fingerprint")&&next.index.id==previous.id){"Depo kimliği veya yayıncı anahtarı değişti."}
+        return next
     }
     fun index(repo:JSONObject):UpdateProtocol.Index {val raw=repo.getString("index").toByteArray(Charsets.UTF_8);UpdateProtocol.verify(raw,repo.getString("signature"),repo.getString("publicKey"));return UpdateProtocol.index(raw)}
     suspend fun search(text:String="",user:Boolean=false,page:Int=1,refresh:Boolean=false)=discovery.search(text,user,page,refresh)

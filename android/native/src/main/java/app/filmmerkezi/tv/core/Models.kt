@@ -53,6 +53,7 @@ data class ResolvedSource(
 ){
     // Keep the published Kotlin constructor and copy signatures intact for installed DEX packages.
     internal var navigation:JSONObject?=null
+    var followingParts:List<ResolvedSource> = emptyList()
 }
 enum class FailureKind { NETWORK, TIMEOUT, HTTP, ACCESS, PARSE, UNSUPPORTED, LIMIT, STORAGE }
 class DataFailure(

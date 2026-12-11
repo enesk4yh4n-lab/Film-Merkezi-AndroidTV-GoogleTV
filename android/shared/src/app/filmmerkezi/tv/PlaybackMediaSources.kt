@@ -58,10 +58,17 @@ internal object PlaybackVariants {
 
     fun lowerBitrate(source:JSONObject,tried:Set<String>,budget:Long,allowed:(JSONObject)->Boolean):JSONObject? {
         val rows=all(source)
-        val bitrate=rows.firstOrNull{it.optString("id")==source.optString("variantId")}?.optInt("bitrate")?:0
-        if(bitrate<=0)return null
-        val lower=rows.filter{it.optInt("bitrate") in 1 until bitrate&&it.optString("id") !in tried&&allowed(it)}
-        return (lower.filter{it.optInt("bitrate")<=budget}.maxByOrNull{it.optInt("bitrate")}
-            ?:lower.minByOrNull{it.optInt("bitrate")})?.let{apply(source,it)}
+        val current=rows.firstOrNull{it.optString("id")==source.optString("variantId")}?:return null
+        val bitrate=current.optInt("bitrate")
+        val height=current.optInt("height")
+        val eligible=rows.filter{it.optString("id")!=current.optString("id")&&it.optString("id") !in tried&&allowed(it)}
+        val measured=eligible.filter{it.optInt("bitrate") in 1 until bitrate}
+        // Progressive sources may supply resolutions without bitrates. Stay in the
+        // same source and step down only when a lower resolution was actually listed.
+        val fallback=measured.filter{it.optInt("bitrate")<=budget}.maxByOrNull{it.optInt("bitrate")}
+            ?:measured.minByOrNull{it.optInt("bitrate")}
+            ?:eligible.filter{it.optInt("height")<height&&(bitrate<=0||it.optInt("bitrate")<=0)}
+                .maxByOrNull{it.optInt("height")}
+        return fallback?.let{apply(source,it)}
     }
 }

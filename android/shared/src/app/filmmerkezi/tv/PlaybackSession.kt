@@ -448,6 +448,10 @@ internal class PlaybackSession(
                             fail(PlaybackRecovery.Failure.AUDIO, "No supported audio track", R.string.player_audio_unsupported)
                     }
                     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                        if (attemptPrepared && new.mediaItem?.mediaId == "attempt-$attempt" && old.periodIndex != new.periodIndex &&
+                            sources.getOrNull(recovery.index)?.has("followingParts") == true) {
+                            listener.onMessage(R.string.player_source, label())
+                        }
                         if (reason == Player.DISCONTINUITY_REASON_SEEK&&attemptPrepared&&new.mediaItem?.mediaId=="attempt-$attempt") {
                             position=new.positionMs.coerceAtLeast(0)
                             guard.reset(SystemClock.elapsedRealtime(),position,p.videoDecoderCounters?.renderedOutputBufferCount?:0)
@@ -518,6 +522,13 @@ internal class PlaybackSession(
                         // Use the actual input format when available: manifests can mislabel Hi10 as High.
                         val mime = format.sampleMimeType ?: return
                         val deviceAllowed=device.allows(format,true,true)
+                        if (!deviceAllowed && device.allowsReportedSizeForHigh10Trial(format, videoDecoder)) {
+                            // Some hardware decoders render High 10 despite omitting the profile
+                            // in their declaration. Keep the SPS and watchdog checks.
+                            videoCapabilityProbe = "avc-high10-runtime"
+                            event("avc-high10-runtime", format.codecs.orEmpty())
+                            return
+                        }
                         if(!deviceAllowed){
                             fail(PlaybackRecovery.Failure.VIDEO,"Device video/HDR capability rejected",R.string.player_video_unsupported);return
                         }
@@ -547,7 +558,12 @@ internal class PlaybackSession(
         enginesCreated++; engineInstancesUsed++; listener.onEngineChanged(player)
         handler.removeCallbacks(ticker); handler.postDelayed(ticker, 500)
     }
-    private fun label() = sources.getOrNull(recovery.index)?.optString("label").orEmpty()
+    private fun partCount() = 1 + (sources.getOrNull(recovery.index)?.optJSONArray("followingParts")?.length() ?: 0)
+    private fun partNumber() = (1 + (player?.currentPeriodIndex ?: 0)).coerceIn(1, partCount())
+    private fun label():String {
+        val source = sources.getOrNull(recovery.index)?.optString("label").orEmpty()
+        return if (partCount() > 1 && attemptPrepared) context.getString(R.string.player_part_number, partNumber(), partCount()) else source
+    }
     private fun loadCurrent(message: Int = R.string.player_preparing) {
         subtitleFiles=emptyMap();navigation=PlaybackNavigation.empty;previewFactory=null
         val p = player ?: return
@@ -601,47 +617,68 @@ internal class PlaybackSession(
         }
         val url = fixtureBase?.let { "$it/media/master.m3u8" } ?: originalUrl?.toString()
         if (url == null || originalUrl?.scheme !in listOf("http", "https")) { fail(PlaybackRecovery.Failure.FORMAT, "Invalid media URL", R.string.player_source_failed); return }
-        val headers = TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER).apply {
-            put("Accept", "*/*")
-            if (!source.isNull("referer") && source.optString("referer").isNotBlank()) put("Referer", source.getString("referer"))
-            put("User-Agent", source.optString("userAgent").takeIf { it.isNotBlank() && it != "null" } ?: SiteHttpPolicy.defaultUserAgent(checkNotNull(originalUrl)))
-            if (!source.isNull("cookie") && source.optString("cookie").isNotBlank()) put("Cookie", source.getString("cookie"))
-            source.optJSONObject("headers")?.let { extra -> extra.keys().forEach { key -> put(key, extra.getString(key)) } }
+        val files=mutableMapOf<String,SubtitleFile>()
+        fun preparePart(part:JSONObject,address:String,ordinal:Int): Pair<MediaItem, androidx.media3.exoplayer.source.MediaSource> {
+            val original = checkNotNull(part.optString("url").toHttpUrlOrNull())
+            val headers = TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER).apply {
+                put("Accept", "*/*")
+                part.optString("referer").takeIf { it.isNotBlank() && it != "null" }?.let { put("Referer", it) }
+                put("User-Agent", part.optString("userAgent").takeIf { it.isNotBlank() && it != "null" }
+                    ?: SiteHttpPolicy.defaultUserAgent(original))
+                part.optString("cookie").takeIf { it.isNotBlank() && it != "null" }?.let { put("Cookie", it) }
+                part.optJSONObject("headers")?.let { extra -> extra.keys().forEach { key -> put(key, extra.getString(key)) } }
+            }
+            val http = PlaybackHttpPolicy.client(part, checkNotNull(client)) { value ->
+                handler.post { if (token == attempt) headerVariant = value }
+            }.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+                .writeTimeout(12, TimeUnit.SECONDS).callTimeout(0, TimeUnit.MILLISECONDS).build()
+            val ds = OkHttpDataSource.Factory(NetworkPermissionGate.client(http,"playback")).setDefaultRequestProperties(headers)
+            if (ordinal == 0) previewFactory=ds
+            val factory = DefaultMediaSourceFactory(ds).setLoadErrorHandlingPolicy(PlaybackLoadPolicy())
+            val mime = when {
+                fixtureBase!=null || part.optString("type")=="hls" -> MimeTypes.APPLICATION_M3U8
+                part.optString("type")=="mp4" -> MimeTypes.VIDEO_MP4
+                part.optString("type")=="webm" -> MimeTypes.VIDEO_WEBM
+                part.optString("type")=="dash" -> MimeTypes.APPLICATION_MPD
+                else -> null
+            }
+            val subtitles=part.optJSONArray("subtitles")?.let{list->(0 until list.length()).mapNotNull{i->
+                val sub=list.optJSONObject(i)?:return@mapNotNull null
+                val uri=sub.optString("url").toHttpUrlOrNull()?:return@mapNotNull null
+                val androidUri=android.net.Uri.parse(uri.toString())
+                val id=if(ordinal==0)"fm-sidecar:$token:$i" else "fm-sidecar:$token:$ordinal:$i"
+                val fileMime=if(sub.optString("format")=="srt")MimeTypes.APPLICATION_SUBRIP else MimeTypes.TEXT_VTT
+                if(sub.optString("format") in setOf("srt","vtt","webvtt"))files[id]=SubtitleFile(id,androidUri,fileMime,ds)
+                MediaItem.SubtitleConfiguration.Builder(androidUri)
+                    .setMimeType(fileMime).setId(id)
+                    .setLanguage(sub.optString("language").ifBlank{sub.optString("lang")}).setLabel(sub.optString("label")).build()
+            }}?:emptyList()
+            val item = MediaItem.Builder().setMediaId("attempt-$token").setUri(address).setMimeType(mime)
+                .setSubtitleConfigurations(subtitles).build()
+            return item to PlaybackMediaSources.create(part, factory, item)
         }
-        val http = PlaybackHttpPolicy.client(source, checkNotNull(client)) { value -> handler.post { if (token == attempt) headerVariant = value } }
-            .newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).writeTimeout(12, TimeUnit.SECONDS).callTimeout(0, TimeUnit.MILLISECONDS).build()
-        val ds = OkHttpDataSource.Factory(NetworkPermissionGate.client(http,"playback")).setDefaultRequestProperties(headers)
         navigation=PlaybackNavigation.read(source)
-        previewFactory=ds
-        val factory = DefaultMediaSourceFactory(ds).setLoadErrorHandlingPolicy(PlaybackLoadPolicy())
-        val mime = when {fixtureBase!=null||source.optString("type")=="hls"->MimeTypes.APPLICATION_M3U8
-            source.optString("type")=="mp4"->MimeTypes.VIDEO_MP4
-            source.optString("type")=="webm"->MimeTypes.VIDEO_WEBM
-            source.optString("type")=="dash"->MimeTypes.APPLICATION_MPD
-            else->null}
         val activeId=source.optString("id")
         if(currentSourceId!=null&&currentSourceId!=activeId)previousSource=currentSourceId
         currentSourceId=activeId
-        val files=mutableMapOf<String,SubtitleFile>()
-        val subtitles=source.optJSONArray("subtitles")?.let{list->(0 until list.length()).mapNotNull{i->
-            val sub=list.optJSONObject(i)?:return@mapNotNull null
-            val uri=sub.optString("url").toHttpUrlOrNull()?:return@mapNotNull null
-            val androidUri=android.net.Uri.parse(uri.toString())
-            val id="fm-sidecar:$token:$i"
-            val fileMime=if(sub.optString("format")=="srt")MimeTypes.APPLICATION_SUBRIP else MimeTypes.TEXT_VTT
-            if(sub.optString("format") in setOf("srt","vtt","webvtt"))files[id]=SubtitleFile(id,androidUri,fileMime,ds)
-            MediaItem.SubtitleConfiguration.Builder(androidUri)
-                .setMimeType(fileMime).setId(id)
-                .setLanguage(sub.optString("language").ifBlank{sub.optString("lang")}).setLabel(sub.optString("label")).build()
-        }}?:emptyList()
+        val (item, first) = preparePart(source, url, 0)
+        val following = source.optJSONArray("followingParts")
+        val mediaSource = if (following == null) first else {
+            val builder = androidx.media3.exoplayer.source.ConcatenatingMediaSource2.Builder()
+                .setMediaItem(item).add(first)
+            for (i in 0 until following.length()) {
+                val part = following.getJSONObject(i)
+                builder.add(preparePart(part, part.getString("url"), i + 1).second)
+            }
+            builder.build()
+        }
         subtitleFiles=files
-        val item = MediaItem.Builder().setMediaId("attempt-$token").setUri(url).setMimeType(mime).setSubtitleConfigurations(subtitles).build()
         event("prepare", source.optString("id")); listener.onMessage(message, label())
         attemptPrepared=true
         // Flush the previous decoder before preparing a different attempt, without
         // replacing the player or losing the resume point captured above.
         p.stop()
-        p.setMediaSource(PlaybackMediaSources.create(source, factory, item), position); p.prepare(); p.playWhenReady = wantedToPlay
+        p.setMediaSource(mediaSource, position); p.prepare(); p.playWhenReady = wantedToPlay
     }
     private fun finishRebuffer() {
         if (rebufferStarted != 0L) { rebufferMs += SystemClock.elapsedRealtime() - rebufferStarted; rebufferStarted = 0;event("rebuffer-end") }
@@ -773,6 +810,7 @@ internal class PlaybackSession(
             "audioMime" to p?.audioFormat?.sampleMimeType, "videoCodec" to videoCodec, "videoDecoder" to videoDecoder, "videoCapabilityProbe" to videoCapabilityProbe,
             "rebufferCount" to rebufferCount, "rebufferMs" to (rebufferMs + if (rebufferStarted != 0L) SystemClock.elapsedRealtime() - rebufferStarted else 0),
             "httpStatus" to httpCode, "headerVariant" to headerVariant, "error" to terminalError, "lastFailure" to lastFailure,
+            "partNumber" to partNumber(), "partCount" to partCount(),
             "lastFailurePositionMs" to lastFailurePosition,
             "sourceIndex" to recovery.index, "sourceId" to sources.getOrNull(recovery.index)?.optString("id"),"sourceCount" to originals.size,
             "sourceSwitches" to switches, "sourceRestarts" to restarts, "enginesCreated" to enginesCreated,

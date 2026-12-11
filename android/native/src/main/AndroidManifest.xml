@@ -13,6 +13,7 @@
         </provider>
         <activity android:name=".updates.RestartActivity" android:exported="false" android:process=":restart" android:taskAffinity="${applicationId}.restart" android:excludeFromRecents="true" />
         <service android:name=".updates.PluginWorkerService" android:process=":plugins" android:exported="false" />
+        <activity android:name=".tv.LivePlaybackActivity" android:screenOrientation="landscape" android:exported="false"/>
         <activity android:name=".NativeMainActivity" android:screenOrientation="landscape" android:exported="false"/>
         <activity android:name=".tv.TvActivity" android:label="@string/native_app_name"
             android:icon="@mipmap/fm_launcher" android:banner="@mipmap/fm_tv_banner" android:theme="@style/FilmTvTheme" android:screenOrientation="landscape" android:exported="true">

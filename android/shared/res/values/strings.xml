@@ -16,6 +16,7 @@
     <string name="live_notice">Yerel canlı oynatma deneyi</string>
     <string name="player_preparing">%1$s hazırlanıyor…</string>
     <string name="player_source">Kaynak: %1$s</string>
+    <string name="player_part_number">Parça %1$d/%2$d</string>
     <string name="player_retrying">Bağlantı yeniden kuruluyor: %1$s</string>
     <string name="player_switching">Diğer kaynağa geçiliyor: %1$s</string>
     <string name="player_switch_success">Oynatma %1$s ile devam ediyor.</string>

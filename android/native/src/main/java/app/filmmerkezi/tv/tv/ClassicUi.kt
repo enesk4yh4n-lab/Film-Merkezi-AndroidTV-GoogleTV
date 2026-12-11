@@ -73,7 +73,8 @@ internal object ClassicUi {
         put(button(c,c.getString(R.string.classic_site_name,siteName),R.id.tv_site_picker){sites()}.apply{
             setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,8f).toFloat());setPadding(0,0,0,0)
         },841f,45f,92f,20f)
-        val tabs=listOf(Triple(TvScreen.HOME,R.string.tv_home,R.id.tv_nav_home),Triple(TvScreen.MOVIES,R.string.tv_movies,R.id.tv_nav_movies),
+        val tabs=listOf(Triple(TvScreen.LIVE_TV,R.string.live_tv,R.id.tv_nav_live_tv),
+            Triple(TvScreen.HOME,R.string.tv_home,R.id.tv_nav_home),Triple(TvScreen.MOVIES,R.string.tv_movies,R.id.tv_nav_movies),
             Triple(TvScreen.SERIES,R.string.tv_series,R.id.tv_nav_series),Triple(TvScreen.ANIMATION,R.string.catalog_animation,R.id.tv_nav_animation),
             Triple(TvScreen.DRAMA_SHORT,R.string.catalog_drama_short,R.id.tv_nav_drama_short),Triple(TvScreen.DISCOVER,R.string.classic_discover,R.id.tv_nav_discover),
             Triple(TvScreen.LIBRARY,R.string.tv_my_list,R.id.tv_nav_library),Triple(TvScreen.HISTORY,R.string.tv_history,R.id.tv_nav_history))

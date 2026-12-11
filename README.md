@@ -30,11 +30,16 @@ Güncelleme Merkezi yeni APK ve eklentileri gösterir. APK kurulumu Android’in
 
 0.13.8 sürümünden itibaren her site tek P eklentisi olarak dağıtılır. Önceki P/R paketleri kullanımdan kaldırılmıştır ve yeni sistemde çalışmaz. P004, P009 ve P012 düzeltmeleri için Film Merkezi 0.13.9 veya daha güncel APK ve ilgili eklenti güncellemeleri gerekir. Eklenti deposunu Güncelleme Merkezi’nden yenileyin. Listem, geçmiş ve izleme kayıtları korunur.
 
+## Canlı TV
+
+Film Merkezi 0.13.10 veya üzerini kurun. **Güncelleme Merkezi → Adresle depo ekle** bölümünden [imzalı IPTV depo adresini](https://raw.githubusercontent.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV-Eklentiler/main/iptv/filmmerkezi-android-repository.json) ekleyin. `iptv001` paketini yükledikten sonra **Canlı TV** sekmesini açın.
+
 ## Geliştirme
 
 Native Kotlin, Leanback ve Media3 kullanılır. Derleme için JDK 25, Android SDK platform 37 ve Build Tools 36.1.0 gerekir. Eklenti kaynakları komşu `Android-Eklentiler` dizininden veya `FM_ADDONS_DIR` üzerinden bulunur.
 
 - [Eklenti SDK’sı](docs/android-plugin-sdk.md)
+- [Ayrı IPTV SDK’sı](iptv-sdk/README.md)
 - [Katalog ve içerik birleştirme kuralları](docs/eklenti-veri-ve-birlestirme-kurallari.md)
 - [APK güncelleme kılavuzu](docs/android-app-updates.md)
 - [GitHub yayın kuralları](docs/github-yayin-kurallari.md)

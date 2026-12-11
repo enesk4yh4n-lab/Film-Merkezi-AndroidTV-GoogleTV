@@ -93,6 +93,9 @@ class TvActivity:FragmentActivity() {
     private var feedActionLabel=0
     private var detailValue:Detail?=null
     private var episodeValues=emptyList<Episode>()
+    private var unnumberedValues=emptyList<Card>()
+    private var unnumberedNext:PageCursor?=null
+    private var unnumberedMode=false
     private var declaredSeasons=emptyList<Int>()
     private var applySeriesCatalog:((SeriesEpisodes)->Unit)?=null
     private var episodeBusy=false
@@ -367,6 +370,10 @@ class TvActivity:FragmentActivity() {
             TvScreen.HOME->home()
             TvScreen.MOVIES,TvScreen.SERIES,TvScreen.DISCOVER,TvScreen.ANIMATION,TvScreen.DRAMA_SHORT->catalog()
             TvScreen.FOLLOWING->showFollowing()
+            TvScreen.LIVE_TV->{
+                statusPanel.visibility=View.GONE
+                showLiveTv(body,{firstContent=it}){openUpdate(app.filmmerkezi.tv.updates.UpdateRoute(app.filmmerkezi.tv.updates.UpdatePage.CATALOG))}
+            }
             TvScreen.SEARCH->search()
             TvScreen.LIBRARY,TvScreen.HISTORY->library()
             TvScreen.DETAIL->detail()
@@ -1117,6 +1124,7 @@ class TvActivity:FragmentActivity() {
         rows=null;grid=null;episodeGrid=null
         while(body.childCount>1)body.removeViewAt(1)
         val seriesDetail=detail.card.ref.kind==ContentKind.SERIES
+        unnumberedValues=emptyList();unnumberedNext=null;unnumberedMode=false
         if(!seriesDetail)episodeValues=emptyList()
         applySeriesCatalog=null;declaredSeasons=detail.seasons
         if(seriesDetail)episodeValues=detail.episodes.map{it.copy(card=it.card.copy(seriesRef=it.series))}
@@ -1143,7 +1151,7 @@ class TvActivity:FragmentActivity() {
         val resume=progress?.positionMs?.takeIf{it>=10000&&(progress.durationMs<=0||it<progress.durationMs*95/100)}?:0
         val play=ClassicUi.button(this,if(resume>0)"▶ "+getString(R.string.tv_resume,time(resume))else getString(R.string.classic_watch),R.id.tv_play_action,goldFill=seriesDetail){
             if(seriesDetail){
-                val episode=progress?.card?:episodeValues.firstOrNull{it.number.season==current.season}?.card?:episodeValues.firstOrNull()?.card
+                val episode=progress?.card?:episodeValues.firstOrNull{it.number.season==current.season}?.card?:episodeValues.firstOrNull()?.card?:unnumberedValues.firstOrNull()
                 if(episode==null)status.setText(R.string.series_no_episode_links)
                 else requestEpisode(episodeItem(episode))
             }else requestStart(detail)
@@ -1207,21 +1215,26 @@ class TvActivity:FragmentActivity() {
             // provisional choice must not masquerade as a user's saved season choice.
             var requestedSeason=current.season
             fun updateSeasons(){
-                val numbers=(declaredSeasons+episodeValues.map{it.number.season}).distinct().sorted()
+                val numbers=(declaredSeasons+episodeValues.map{it.number.season}+if(unnumberedMode)listOf(1)else emptyList()).distinct().sorted()
                 val chosen=requestedSeason.takeIf{it in numbers}?:episodeValues.map{it.number.season}.filter{it>0}.minOrNull()?:numbers.firstOrNull()?:1
                 current=current.copy(season=chosen,episodePage=if(current.season==chosen)current.episodePage else 0)
+                seasons.continuousEpisodes=unnumberedMode||Sites.continuousArchive(detail.card.ref.siteId)
                 seasons.bind(numbers,chosen)
                 seasons.select={n->
                     if(current.season!=n){requestedSeason=n;current=current.copy(season=n,episodePage=0)};showEpisodes()
                 }
                 val updatedWatched=episodeValues.count{e->seriesWatch?.marks?.get(e.number.trackingKey())?:library.any{it.card.seriesIdentity==ContentIdentity.key(detail.card)&&it.card.episodeNumber==e.number&&it.durationMs>0&&it.positionMs>=it.durationMs*95/100}}
-                summary.text=getString(R.string.classic_episode_progress,updatedWatched,episodeValues.size);showEpisodes()
+                summary.text=getString(R.string.classic_episode_progress,updatedWatched,if(unnumberedMode)unnumberedValues.size else episodeValues.size);showEpisodes()
             }
             episodeBusy=true;updateSeasons()
             applySeriesCatalog={catalog->episodeValues=catalog.episodes.map{it.copy(card=it.card.copy(seriesRef=it.series))};declaredSeasons=catalog.seasons;detailValue=detail.copy(episodes=episodeValues,seasons=declaredSeasons);episodeBusy=false;updateSeasons()
                 val info=listOfNotNull(catalog.failures.size.takeIf{it>0}?.let{getString(R.string.series_incomplete_sites,it)},catalog.unverifiedParts.takeIf{it>0}?.let{getString(R.string.series_unverified_parts,it)}).joinToString(" · ")
                 status.text=info;findViewById<TextView>(R.id.fm_detail_progress)?.text=info}
-            launchScreen{t->try{val catalog=data.episodeCatalog(detail.card);val tracking=data.tracking(detail.card);if(active(t)){seriesWatch=tracking;applySeriesCatalog?.invoke(catalog)}}
+            launchScreen{t->try{val catalog=data.episodeCatalog(detail.card);val tracking=data.tracking(detail.card)
+                val siteId=detail.card.ref.siteId
+                val named=if(Sites.supportsUnnumberedArchives(siteId)&&catalog.episodes.isEmpty())
+                    data.unnumberedEpisodes(detail.card).takeIf{it.cards.isNotEmpty()||Sites.continuousArchive(siteId)}else null
+                if(active(t)){unnumberedMode=named!=null;unnumberedValues=named?.cards.orEmpty();unnumberedNext=named?.next;seriesWatch=tracking;applySeriesCatalog?.invoke(catalog)}}
                 catch(e:CancellationException){throw e}catch(e:Exception){if(active(t)){episodeBusy=false;status.setText(R.string.tv_episodes_failed);showEpisodes()}}}
         }
     }
@@ -1229,30 +1242,48 @@ class TvActivity:FragmentActivity() {
         val scroll=ScrollView(this);scroll.addView(ClassicUi.text(this,value,13.5f).apply{setPadding(dp(20),dp(16),dp(20),dp(16));isFocusable=true})
         dialog=ClassicDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton(R.string.tv_back,null).create().also{it.show()}
     }
-    private fun seriesOperations(detail:Detail){dialog=ClassicDialog.Builder(this).setTitle(R.string.classic_operations)
-        .setItems(arrayOf(getString(R.string.tv_add),getString(R.string.classic_reload_episodes),getString(R.string.fm_season_watched),getString(R.string.fm_season_unwatched),getString(R.string.fm_clear_new),getString(R.string.tv_history))){_,i->
+    private fun seriesOperations(detail:Detail){
+        val labels=arrayOf(getString(R.string.tv_add),getString(R.string.classic_reload_episodes),getString(R.string.fm_season_watched),getString(R.string.fm_season_unwatched),getString(R.string.fm_clear_new),getString(R.string.tv_history))
+        val actions=if(unnumberedMode)listOf(0,1,5)else labels.indices.toList()
+        dialog=ClassicDialog.Builder(this).setTitle(R.string.classic_operations)
+        .setItems(actions.map{labels[it]}.toTypedArray()){_,index->val i=actions[index]
             when(i){0->findViewById<View>(R.id.tv_list_action)?.performClick();1->{services.trim();render(current)};2,3->launchScreen{t->data.markEpisodes(detail.card,episodeValues.filter{it.number.season==current.season}.map{it.number},i==2);seriesWatch=data.tracking(detail.card);if(active(t))showDetail(detail)}
                 4->launchScreen{t->data.clearNew(detail.card);seriesWatch=data.tracking(detail.card);if(active(t))showDetail(detail)};5->navigate(TvNav(TvScreen.HISTORY,history=true),true)}
         }.setNegativeButton(R.string.tv_cancel,null).create().also{it.show()}}
     private fun episodeOptions(tile:TvTile){
         val card=tile.item?.card?:return;val parent=detailValue?.card?:return;val number=card.episodeNumber
         val watched=number?.let{seriesWatch?.marks?.get(it.trackingKey())}==true
-        dialog=ClassicDialog.Builder(this).setTitle(tile.label).setItems(arrayOf(getString(R.string.classic_watch),getString(R.string.classic_episode_restart),getString(if(watched)R.string.fm_unwatched else R.string.fm_watched))){_,i->
+        val actions=buildList{add(getString(R.string.classic_watch));add(getString(R.string.classic_episode_restart));if(number!=null)add(getString(if(watched)R.string.fm_unwatched else R.string.fm_watched))}.toTypedArray()
+        dialog=ClassicDialog.Builder(this).setTitle(tile.label).setItems(actions){_,i->
             when(i){0->tileClick(tile);1->requestEpisode(checkNotNull(tile.item),true)
                 2->if(number!=null)launchScreen{t->data.markEpisodes(parent,listOf(number),!watched);seriesWatch=data.tracking(parent);if(active(t))detailValue?.let(::showDetail)}}
         }.setNegativeButton(R.string.tv_cancel,null).create().also{it.show()}
     }
-    private fun episodeLabel(number:EpisodeNumber)=if(number.season==0)getString(R.string.catalog_special_number,number.number)
+    private fun episodeLabel(number:EpisodeNumber,continuous:Boolean=false)=if(continuous)getString(R.string.continuous_episode_title,number.number)else if(number.season==0)getString(R.string.catalog_special_number,number.number)
         else getString(R.string.classic_episode_title,number.season,number.number)
 
     private fun showEpisodes(){
+        if(unnumberedMode){
+            val offset=current.episodePage*TvPolicy.EPISODE_PAGE
+            val values=buildList{
+                if(offset>0)add(TvTile("episodes:previous",getString(R.string.tv_previous_episodes),action="episodes:previous"))
+                addAll(unnumberedValues.drop(offset).take(TvPolicy.EPISODE_PAGE).map{card->TvTile(card.ref.id,card.title,UnifiedItem(ContentIdentity.key(card),card,listOf(card)))})
+                if(unnumberedValues.size>offset+TvPolicy.EPISODE_PAGE||unnumberedNext!=null)add(TvTile("episodes:next",getString(R.string.tv_more_episodes),action="episodes:next"))
+                if(isEmpty())add(statusTile(if(episodeBusy)R.string.tv_loading else R.string.series_no_episode_links,"episodes:retry"))
+            }
+            episodeGrid?.show(values)
+            if(!playback.active&&pendingCheckpoint==null&&!entryBusy&&ui.visibility==View.VISIBLE)returnEpisodeKey?.let{key->
+                if(values.any{it.key==key}){episodeGrid?.restore(key);returnEpisodeKey=null}
+            }
+            return
+        }
         val season=episodeValues.filter{it.number.season==current.season}.sortedBy{it.number.number}
         val page=current.episodePage.coerceIn(0,((season.size-1).coerceAtLeast(0))/TvPolicy.EPISODE_PAGE)
         if(page!=current.episodePage)current=current.copy(episodePage=page)
         val offset=page*TvPolicy.EPISODE_PAGE
         val values=buildList{
             if(offset>0)add(TvTile("episodes:previous",getString(R.string.tv_previous_episodes),action="episodes:previous"))
-            addAll(season.drop(offset).take(TvPolicy.EPISODE_PAGE).map{e->TvTile(e.card.ref.id,(if(seriesWatch?.marks?.get(e.number.trackingKey())==true)"✓ "else "")+episodeLabel(e.number),UnifiedItem(ContentIdentity.key(e.card),e.card,(listOf(e.card)+e.alternatives).distinctBy{SeriesIdentity.sourceKey(it)}))})
+            addAll(season.drop(offset).take(TvPolicy.EPISODE_PAGE).map{e->TvTile(e.card.ref.id,(if(seriesWatch?.marks?.get(e.number.trackingKey())==true)"✓ "else "")+episodeLabel(e.number,Sites.continuousArchive(e.card.ref.siteId)),UnifiedItem(ContentIdentity.key(e.card),e.card,(listOf(e.card)+e.alternatives).distinctBy{SeriesIdentity.sourceKey(it)}))})
             if(season.size>offset+TvPolicy.EPISODE_PAGE)add(TvTile("episodes:next",getString(R.string.tv_more_episodes),action="episodes:next"))
             if(isEmpty())add(statusTile(if(episodeBusy)R.string.tv_loading else R.string.series_no_episode_links,"episodes:retry"))
         };episodeGrid?.show(values)
@@ -1318,7 +1349,7 @@ class TvActivity:FragmentActivity() {
         }
         if(preparedBackup)return
         val current=playback.sourceEntries().firstOrNull{it.selected}?.id?:return
-        val candidate=sourceOptions.values.firstOrNull{it.id!=current&&it.state==OptionState.AVAILABLE&&
+        val candidate=sourceOptions.values.firstOrNull{it.id!=current&&it.state==OptionState.AVAILABLE&&!usesBrowser(it)&&
             (playerPreferences.crossSiteSources||it.content.siteId==current.substringBefore('|'))}?:return
         preparedBackup=true
         sourcePoolJob?.cancel();sourceState.value=sourceState.value.copy(pending=false)
@@ -1350,7 +1381,7 @@ class TvActivity:FragmentActivity() {
                         sourceResolutionFailures[option.id]=sourceFailureText(this@TvActivity,error)
                         sourceState.value=sourceState.value.withResolutionFailures(sourceResolutionFailures)
                     }
-                },priority=priority){data.resolve(it)}
+                },priority=priority){resolveSource(it)}
                 if(revision!=sourceRevision||!foreground)return@launch
                 primedSources[ready.first.id]=ready.second
                 val options=listOf(ready.first)+sourceState.value.options.filter{it.id!=ready.first.id&&it.state==OptionState.AVAILABLE}
@@ -1387,12 +1418,61 @@ class TvActivity:FragmentActivity() {
     }
     private fun drawInitialSources(detail:Detail,resume:Long){
         val pool=sourceState.value
+        val browserOption = pool.options.firstOrNull { option ->
+            option.extractor == "lider-playerjs" && option.content.kind == ContentKind.EPISODE &&
+                Sites.embeddedPlayback(option.content.siteId)?.let { it.interactive && it.acceptsPlayer(option.content.pageUrl) } == true
+        }
+        val actions = buildList {
+            if (browserOption != null) add(ClassicAction("browser", getString(R.string.tv_interactive_browser_open)) {
+                startInteractiveEpisode(detail, browserOption, resume)
+            })
+            if (!pool.pending) add(ClassicAction("retry", getString(R.string.tv_retry)) { chooseSource(detail, resume) })
+        }
         classicOverlay?.update(sourceRows(pool),
-            actions=if(!pool.pending)listOf(ClassicAction("retry",getString(R.string.tv_retry)){chooseSource(detail,resume)})else emptyList(),
+            actions=actions,
             message=pool.progress){id->
             val option=sourceState.value.options.firstOrNull{it.id==id&&it.state==OptionState.AVAILABLE}?:return@update
             initialSourceDetail=null;classicOverlay?.close();sourceStartJob?.cancel()
             sourceStartJob=scope.launch{play(detail.card,listOf(option)+sourceState.value.options.filter{it.id!=id&&it.state==OptionState.AVAILABLE},resume)}
+        }
+    }
+
+    private fun startInteractiveEpisode(detail: Detail, option: SourceOption, resume: Long) {
+        val site = option.content.siteId
+        val policy = Sites.embeddedPlayback(site)?.takeIf { it.interactive } ?: return
+        val revision = sourceRevision
+        initialSourceDetail = null
+        classicOverlay?.close()
+        sourceStartJob?.cancel()
+        sourceStartJob = scope.launch {
+            try {
+                data.checkSourceAllowed(option)
+                val source = InteractiveEpisodePlayback.resolve(this@TvActivity, option.copy(url = option.content.pageUrl), policy)
+                if (!foreground || revision != sourceRevision) return@launch
+                if (source == null) {
+                    showInitialSources(detail, resume)
+                    return@launch
+                }
+                data.checkSourceAllowed(option)
+                if (Sites.embeddedPlayback(site) != policy || !foreground || revision != sourceRevision) return@launch
+                primedSources[option.id] = source
+                play(detail.card, listOf(option) + sourceState.value.options.filter {
+                    it.id != option.id && it.state == OptionState.AVAILABLE
+                }, resume)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (foreground && revision == sourceRevision) {
+                    val message = when (error) {
+                        is InteractiveEpisodePlayback.BrowserUpdateRequired -> getString(R.string.tv_interactive_browser_update)
+                        is InteractiveEpisodePlayback.PlaylistNotReady -> getString(if (error.foundCandidate)
+                            R.string.tv_interactive_playlist_unreachable else R.string.tv_interactive_playlist_missing)
+                        else -> sourceFailureText(this@TvActivity, error)
+                    }
+                    sourceProblem(message)
+                    showInitialSources(detail, resume)
+                }
+            }
         }
     }
     private fun ensurePlayerView(){
@@ -1422,7 +1502,7 @@ class TvActivity:FragmentActivity() {
     }
     private fun requestEpisode(item:UnifiedItem,restart:Boolean=false){
         val parent=detailValue?.card?.takeIf{it.ref.kind==ContentKind.SERIES&&current.screen==TvScreen.DETAIL&&current.item?.card?.ref?.id==it.ref.id&&
-            episodeValues.any{e->SeriesIdentity.sourceKey(e.card)==SeriesIdentity.sourceKey(item.card)}}
+            (episodeValues.any{e->SeriesIdentity.sourceKey(e.card)==SeriesIdentity.sourceKey(item.card)}||unnumberedValues.any{it.ref.id==item.card.ref.id})}
         val card=item.card.copy(seriesRef=item.card.seriesRef?:parent?.ref,
             seriesIdentity=item.card.seriesIdentity.ifBlank{parent?.let{current.item?.identity?:ContentIdentity.key(it)}.orEmpty()})
         val episode=item.copy(card=card,alternatives=item.alternatives.map{if(SeriesIdentity.sourceKey(it)==SeriesIdentity.sourceKey(card))card else it})
@@ -1440,7 +1520,7 @@ class TvActivity:FragmentActivity() {
             if(revision!=entryRevision||!foreground)return@launch
             val address=browserOption?.let{Uri.parse(it.url)}
             val embedded=browserOption?.takeIf{option->
-                address!=null&&Sites.embeddedPlayback(option.content.siteId)?.let{EmbeddedHlsPlayback.accepts(it.origin,address)}==true
+                address!=null&&Sites.embeddedPlayback(option.content.siteId)?.let{EmbeddedHlsPlayback.accepts(it,address)}==true
             }
             if(address!=null&&embedded==null){openBrowser(address);return@launch}
             withContext(NonCancellable){opened=data.beginPlayback(detail.card)}
@@ -1474,6 +1554,8 @@ class TvActivity:FragmentActivity() {
     }
     private suspend fun browserSource(detail:Detail):SourceOption? {
         val ref=detail.card.ref
+        val policy=Sites.embeddedPlayback(ref.siteId)?:return null
+        if (policy.recipe != null || policy.interactive) return null
         val origin=Sites.browserPlaybackOrigin(ref.siteId)?:return null
         if(!settings.value.sourceAllowed(ref.siteId))return null
         val options=if(detail.options.isNotEmpty())detail.options else try {
@@ -1483,7 +1565,28 @@ class TvActivity:FragmentActivity() {
         if(!settings.value.sourceAllowed(ref.siteId)||Sites.browserPlaybackOrigin(ref.siteId)!=origin)return null
         val own=options.filter{it.content==ref}
         if(own.any{it.state==OptionState.AVAILABLE})return null
-        return own.firstOrNull{it.state==OptionState.UNSUPPORTED&&EmbeddedHlsPlayback.accepts(origin,Uri.parse(it.url))}
+        return own.firstOrNull{it.state==OptionState.UNSUPPORTED&&EmbeddedHlsPlayback.accepts(policy,Uri.parse(it.url))}
+    }
+
+    private fun usesBrowser(option: SourceOption): Boolean = option.fields["preparation"] == "browser-v1"
+
+    private suspend fun resolveSource(option: SourceOption): ResolvedSource {
+        if (!usesBrowser(option)) return data.resolve(option)
+        data.checkSourceAllowed(option)
+        return withContext(Dispatchers.Main.immediate) {
+            val site = option.content.siteId
+            val policy = Sites.embeddedPlayback(site)
+            if (!foreground || policy?.recipe == null || !policy.acceptsPlayer(option.url)) {
+                throw DataFailure(FailureKind.ACCESS, getString(R.string.tv_embedded_failed), "browser")
+            }
+            val source = EmbeddedHlsPlayback.resolve(host, option, policy)
+                ?: throw DataFailure(FailureKind.UNSUPPORTED, getString(R.string.tv_embedded_failed), "browser")
+            data.checkSourceAllowed(option)
+            if (Sites.embeddedPlayback(site) != policy) {
+                throw DataFailure(FailureKind.ACCESS, getString(R.string.tv_embedded_failed), "browser")
+            }
+            source
+        }
     }
     private fun openBrowser(address:Uri){
         try {
@@ -1509,7 +1612,7 @@ class TvActivity:FragmentActivity() {
             try{
                 val site=option.content.siteId
                 val policy=Sites.embeddedPlayback(site)
-                val resolved=if(policy!=null&&settings.value.sourceAllowed(site)&&EmbeddedHlsPlayback.accepts(policy.origin,Uri.parse(option.url)))
+                val resolved=if(policy!=null&&settings.value.sourceAllowed(site)&&EmbeddedHlsPlayback.accepts(policy,Uri.parse(option.url)))
                     EmbeddedHlsPlayback.resolve(host,option.scoped(),policy) else null
                 if(revision!=sourceRevision||!foreground)return@launch
                 if(resolved==null||!settings.value.sourceAllowed(site)||Sites.embeddedPlayback(site)!=policy){
@@ -1661,7 +1764,13 @@ class TvActivity:FragmentActivity() {
             tile.action=="library:previous"->{current=current.copy(libraryPage=(current.libraryPage-1).coerceAtLeast(0));showLibrary()}
             tile.action=="search:focus"->queryView?.requestFocus()
             tile.action.startsWith("query:")->{val q=tile.action.removePrefix("query:");queryView?.setText(q);submitSearch(q)}
-            tile.action=="episodes:next"->{current=current.copy(episodePage=current.episodePage+1);showEpisodes();episodeGrid?.focusContent()}
+            tile.action=="episodes:next"->{
+                val next=unnumberedNext;val parent=detailValue?.card
+                if(unnumberedMode&&next!=null&&parent!=null&&(current.episodePage+2)*TvPolicy.EPISODE_PAGE>unnumberedValues.size){
+                    launchScreen{t->try{val page=data.unnumberedEpisodes(parent,next);if(active(t)){unnumberedValues=(unnumberedValues+page.cards).distinctBy{it.ref.id};unnumberedNext=page.next;current=current.copy(episodePage=current.episodePage+1);showEpisodes();episodeGrid?.focusContent()}}
+                        catch(e:CancellationException){throw e}catch(e:Exception){if(active(t))status.setText(R.string.tv_episodes_failed)}}
+                }else{current=current.copy(episodePage=current.episodePage+1);showEpisodes();episodeGrid?.focusContent()}
+            }
             tile.action=="episodes:previous"->{current=current.copy(episodePage=(current.episodePage-1).coerceAtLeast(0));showEpisodes();episodeGrid?.focusContent()}
             tile.action=="episodes:retry"->{detailValue=null;render(current)}
             else->if(current.screen==TvScreen.SEARCH&&current.query.isBlank())queryView?.requestFocus()else render(current)
@@ -1742,6 +1851,10 @@ class TvActivity:FragmentActivity() {
             val inContent=findViewById<View>(R.id.tv_content)?.hasFocus()==true
             if(inContent&&episodeGrid?.atTop()==true){findViewById<SeasonButtons>(R.id.tv_season)?.requestFocus();return true}
             if(inContent&&(grid?.atTop()==true||episodeGrid?.atTop()==true||rows?.atTop()==true)){focusAboveContent(true);return true}
+            if(current.screen==TvScreen.LIVE_TV&&focus is android.widget.ListView){
+                if(focus.selectedItemPosition>0)return false
+                return go(navigation[TvScreen.LIVE_TV])
+            }
             if(focus===firstContent||heroButton?.hasFocus()==true||focus.id==R.id.classic_recommend)return go(contentReturn?.takeIf{it.isShown}?:navigation[current.screen]?:nav.firstOrNull())
         }
         return episodeGrid?.move(key)==true||grid?.move(key)==true
@@ -1796,7 +1909,7 @@ class TvActivity:FragmentActivity() {
         val lookup=PlaybackSession.SourceLookup{candidate,done->
             val id=candidate.getString("lazyOptionId");val primed=primedSources.remove(id);val option=sourceOptions[id]
             val task=scope.launch{try{
-                val json=withContext(Dispatchers.Default){Contracts.source(primed?:data.resolve(checkNotNull(option)))}
+                val json=withContext(Dispatchers.Default){Contracts.source(primed?:resolveSource(checkNotNull(option)))}
                 done(json,null)
             }catch(e:CancellationException){throw e}catch(e:Exception){done(null,e)}}
             AutoCloseable{task.cancel()}
@@ -1844,7 +1957,7 @@ class TvActivity:FragmentActivity() {
                     close.update(emptyList(),listOf(
                         ClassicAction("play",getString(R.string.player_next_now)){advance()},
                         ClassicAction("cancel",getString(R.string.tv_cancel)){close.close()}
-                    ),getString(R.string.player_next_countdown,episodeLabel(target.number),left))
+                    ),getString(R.string.player_next_countdown,episodeLabel(target.number,Sites.continuousArchive(target.card.ref.siteId)),left))
                     delay(1000L)
                 }
                 if(close.showing)advance()
@@ -1860,7 +1973,7 @@ class TvActivity:FragmentActivity() {
             val items=neighbours.toList()
             val rows=items.groupBy{it.number.season}.flatMap{(season,episodes)->
                 listOf(ClassicRow("season:$season",if(season==0)getString(R.string.catalog_specials)else getString(R.string.season_tab,season),header=true))+
-                    episodes.map{episode->ClassicRow(episode.card.ref.id,episodeLabel(episode.number),selected=episode.number==playing.episodeNumber)}
+                    episodes.map{episode->ClassicRow(episode.card.ref.id,episodeLabel(episode.number,Sites.continuousArchive(episode.card.ref.siteId)),selected=episode.number==playing.episodeNumber)}
             }
             panel.update(rows,message=if(rows.isEmpty())getString(R.string.series_no_episode_links)else ""){id->
                 val selected=items.firstOrNull{it.card.ref.id==id}?:return@update
@@ -1902,11 +2015,11 @@ class TvActivity:FragmentActivity() {
                 val ready=if(playerPreferences.automaticSources)FirstReadySource.await(state,onFailure={option,error->
                     failures[option.id]=sourceFailureText(this@TvActivity,error)
                     state.value=state.value.withResolutionFailures(failures)
-                },priority=sourceLanguagePriority(card)){data.resolve(it)}else{
+                },priority=sourceLanguagePriority(card)){resolveSource(it)}else{
                     val selected=CompletableDeferred<SourceOption>()
                     val window=overlay(getString(R.string.ux_sources),true,back={selected.cancel()})
                     val painter=launch{state.collect{pool->window.update(sourceRows(pool),message=pool.progress){id->pool.options.firstOrNull{it.id==id&&it.state==OptionState.AVAILABLE}?.let{selected.complete(it)}}}}
-                    try{val option=selected.await();option to data.resolve(option)}finally{painter.cancel();window.close()}
+                    try{val option=selected.await();option to resolveSource(option)}finally{painter.cancel();window.close()}
                 }
                 if(!foreground||playingCard?.ref?.id!=previous.ref.id)return@launch
                 pendingCheckpoint=data.beginPlayback(card)
@@ -2026,6 +2139,7 @@ class TvActivity:FragmentActivity() {
     internal fun snapshotForUiTest()=playback.snapshot().put("controllerVisible",playerView?.isControllerFullyVisible==true).put("uiDialog",dialog?.isShowing==true).put("playingTitle",playingCard?.title).put("entry",pendingCheckpoint!=null).put("exit",exitOpen).put("classicWindow",classicOverlay?.showing==true)
         .put("screen",current.screen.name).put("detailKind",detailValue?.card?.ref?.kind?.name).put("preparing",entryBusy||pendingCheckpoint!=null)
         .put("poolPending",sourceState.value.pending).put("poolErrorCount",sourceState.value.errors.size)
+        .put("poolErrors",org.json.JSONArray(sourceState.value.errors.map{it.message}))
         .put("subtitleText",playback.player?.currentCues?.cues.orEmpty().mapNotNull{it.text?.toString()}.joinToString("|"))
     internal fun playerNoticeForTest()=playerNotice?.text?.toString().orEmpty()
     internal fun playbackSessionForTest()=playback

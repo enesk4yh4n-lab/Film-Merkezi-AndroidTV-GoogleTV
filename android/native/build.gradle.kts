@@ -3,21 +3,25 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 val isolatedQa = providers.gradleProperty("qaIsolated").orNull == "true"
 val defaultAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
 val qaAbi = providers.gradleProperty("qaAbi").orNull
+val qaVersionCode = providers.gradleProperty("qaVersionCode").orNull?.toInt()
+val iptvQa = providers.gradleProperty("qaIptv").orNull == "true"
+require(!iptvQa || isolatedQa) { "qaIptv requires qaIsolated=true" }
 require(qaAbi == null || isolatedQa && qaAbi in defaultAbis) {
     "qaAbi requires qaIsolated=true and must name a supported ABI"
 }
+require(qaVersionCode == null || isolatedQa && qaVersionCode >= 49) { "qaVersionCode requires an isolated QA build" }
 
 android {
     namespace = "app.filmmerkezi.tv"
     compileSdk = 37
     defaultConfig {
-        applicationId = if(isolatedQa) "app.filmmerkezi.tv.qa" else "app.filmmerkezi.tv"
+        applicationId = if(iptvQa) "app.filmmerkezi.tv.qa.iptv" else if(isolatedQa) "app.filmmerkezi.tv.qa" else "app.filmmerkezi.tv"
         minSdk = 23
         targetSdk = 36
-        versionCode = if(providers.gradleProperty("migrationBuild").orNull=="true")35 else 48
+        versionCode = if(providers.gradleProperty("migrationBuild").orNull=="true")35 else qaVersionCode ?: 54
         versionName = if(providers.gradleProperty("migrationBuild").orNull=="true") "0.11.5" else providers.gradleProperty("qaLabel").orNull?.let{
             require(it.matches(Regex("[a-z][a-z0-9-]{0,39}"))){"Invalid local QA label"};"local-$it"
-        }?:"0.13.9"
+        }?:"0.13.10"
         buildConfigField("boolean","MIGRATION",(providers.gradleProperty("migrationBuild").orNull=="true").toString())
         ndk { abiFilters += if(qaAbi == null) defaultAbis else listOf(qaAbi) }
         testInstrumentationRunner = if(providers.gradleProperty("distributionProbe").orNull=="true") "app.filmmerkezi.tv.updates.DistributionProbeRunner" else if(providers.gradleProperty("frameworkProbe").orNull=="true") "app.filmmerkezi.tv.probe.PreservationProbe" else "androidx.test.runner.AndroidJUnitRunner"

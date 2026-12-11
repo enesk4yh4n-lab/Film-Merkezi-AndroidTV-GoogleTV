@@ -167,7 +167,7 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
             group!=null->s(R.string.hub_manage)
             else->""
         }
-        val version=if(entry?.update==true)"$active → $available"else active?:available.orEmpty()
+        val version=if(entry?.update==true&&active!=available)"$active → $available"else active?:available.orEmpty()
         return ClassicRow(key,code,listOf(state,version).filter(String::isNotBlank).joinToString(" · "),enabled=action.isNotEmpty(),actionLabel=action)
     }
     fun navigate(route:UpdateRoute){
@@ -323,7 +323,7 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
         display(ClassicDialog.Builder(activity).setTitle(title).setView(input).setPositiveButton(R.string.updates_probe){_,_->submit(input.text.toString().trim())}.setNegativeButton(R.string.tv_cancel,null))
     }
     private fun trust(probe:RepositoryProbe){display(ClassicDialog.Builder(activity).setTitle(R.string.updates_probe)
-        .setMessage(activity.getString(R.string.updates_trust_message,probe.index.name,probe.fingerprint,probe.index.packages.filter{it.type=="site"&&it.minApp<=manager.installedCode}.map{it.id}.distinct().size))
+        .setMessage(activity.getString(R.string.updates_trust_message,probe.index.name,probe.fingerprint,probe.index.packages.filter{app.filmmerkezi.tv.updates.UpdateProtocol.isInstallable(it.type)&&it.minApp<=manager.installedCode}.map{it.id}.distinct().size))
         .setPositiveButton(R.string.updates_trust){_,_->launchWork{manager.trust(probe);if(setupTrusted!=null){setupTrusted.invoke();return@launchWork};open()
             val catalog=withContext(Dispatchers.IO){manager.catalog()};val items=catalog.fresh.filter{it.repository==probe.fingerprint+"/"+probe.index.id&&manager.notices.policyState().permits(it.token,NoticeKind.NEW_PLUGINS,System.currentTimeMillis())}
             repeat(5){if(!activity.hasWindowFocus())delay(100)}
@@ -380,7 +380,7 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
         }
     }
 
-    private fun confirmInstall(plan:List<PackageInstaller.Candidate>){display(ClassicDialog.Builder(activity).setTitle(R.string.hub_install_title).setMessage(plan.filter{it.manifest.type=="site"}.joinToString("\n"){pluginCode(it.manifest.id)+" · "+it.manifest.version+it.replaces.joinToString(""){key->"\n"+activity.getString(R.string.updates_replaces_package,pluginCode(key))}}+"\n\n"+s(R.string.hub_install_help))
+    private fun confirmInstall(plan:List<PackageInstaller.Candidate>){display(ClassicDialog.Builder(activity).setTitle(R.string.hub_install_title).setMessage(plan.filter{app.filmmerkezi.tv.updates.UpdateProtocol.isInstallable(it.manifest.type)}.joinToString("\n"){pluginCode(it.manifest.id)+" · "+it.manifest.version+it.replaces.joinToString(""){key->"\n"+activity.getString(R.string.updates_replaces_package,pluginCode(key))}}+"\n\n"+s(R.string.hub_install_help))
         .setPositiveButton(R.string.hub_confirm_install){_,_->startInstall(plan)}
         .setNegativeButton(R.string.tv_cancel){_,_->returnPage?.invoke()})
     }
@@ -525,7 +525,10 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
                 p.loading(false)
                 val known=manager.repositories().map{it.getString("url")}.toSet()
                 val rows=result.items.map{r->ClassicRow(r.fullName,r.fullName,
-                    activity.getString(R.string.updates_search_package_counts,r.sites,r.resolvers)+(if(r.address in known)" · "+s(R.string.updates_repository_added)else "")+r.description.takeIf{it.isNotBlank()}?.let{"\n$it"}.orEmpty())}+buildList{
+                    (if(r.iptv>0)activity.getString(R.string.live_repository_package_count,r.iptv)
+                    else activity.getString(R.string.updates_search_package_counts,r.sites,r.resolvers))+
+                    (if(r.address in known)" · "+s(R.string.updates_repository_added)else "")+
+                    r.description.takeIf{it.isNotBlank()}?.let{"\n$it"}.orEmpty())}+buildList{
                     if(page>1)add(ClassicRow("previous",s(R.string.updates_search_previous)))
                     if(result.next)add(ClassicRow("next",s(R.string.updates_search_next)))
                 }

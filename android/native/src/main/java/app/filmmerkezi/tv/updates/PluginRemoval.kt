@@ -15,7 +15,7 @@ object PluginRemovals {
         require(users.isEmpty()){"Bu çözümleyiciyi kullanan eklentiler var: "+users.joinToString{it.module.name}}
         val candidates=dependencies(key)
         val remaining=all.keys-key
-        val roots=remaining.filter{all.getValue(it).module.type=="site"||it !in candidates}
+        val roots=remaining.filter{UpdateProtocol.isInstallable(all.getValue(it).module.type)||it !in candidates}
         val used=roots.flatMap{dependencies(it)+it}.toSet()
         return PluginRemoval(key,root.module.name,UpdateProtocol.sha(set.toString().toByteArray(Charsets.UTF_8)),
             candidates.filter{it !in used}.mapNotNull(all::get).sortedBy{it.module.id},

@@ -1,5 +1,7 @@
 # Tek P paketi ve ortak ağ politikası — SDK v2
 
+APK iç sınıf bağımlılıklarını, siteye özel tarayıcı profillerini ve oynatma motoru bağımlılığını kaldırmaya yönelik [analiz ve geçiş planı](eklenti-bagimsizligi-plani.md) hazırlanmıştır. Bu öneri aşağıdaki yürürlükteki v2 yeteneklerini henüz değiştirmez.
+
 Üretim sözleşmesi Film Merkezi 0.13.8 / versionCode 47 ile başlar. v2 deposu en az bu sürümü ister. Eski P/R paket biçimi kullanımdan kaldırılmıştır. Mevcut kullanıcılar eski P ve R eklentilerini kaldırıp yeni tek P paketlerini kurmalıdır; Listem, geçmiş ve izleme kayıtları korunur.
 
 ## Paket

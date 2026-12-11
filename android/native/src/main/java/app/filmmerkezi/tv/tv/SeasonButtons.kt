@@ -16,6 +16,7 @@ class SeasonButtons(context:Context):HorizontalScrollView(context) {
     val count get()=buttons.size
     var select:((Int)->Unit)?=null
     var down:(()->Unit)?=null
+    var continuousEpisodes:Boolean=false
     init {isHorizontalScrollBarEnabled=false;isFillViewport=false;isFocusable=false;isSmoothScrollingEnabled=false;addView(row)}
     fun bind(numbers:List<Int>,chosen:Int) {
         val values=numbers.filter{it in 1..1000}.distinct().sorted();val focused=buttons.entries.firstOrNull{it.value.hasFocus()}?.key
@@ -31,6 +32,7 @@ class SeasonButtons(context:Context):HorizontalScrollView(context) {
             b.setOnClickListener{bind(buttons.keys.toList(),n);select?.invoke(n)}
             if(row.indexOfChild(b)!=i){row.removeView(b);row.addView(b,i,LinearLayout.LayoutParams(ClassicUi.u(context,90f),-1).apply{marginEnd=ClassicUi.u(context,8f)})}
             b.isSelected=n==chosen;b.setTextColor(if(b.isSelected)ClassicUi.gold else ClassicUi.foreground)
+            b.text=if(continuousEpisodes)context.getString(R.string.classic_episodes)else context.getString(R.string.season_tab,n)
         }
         selectedSeason=chosen
         val order=values.mapNotNull{buttons[it]};order.forEachIndexed{i,b->b.nextFocusLeftId=order.getOrNull(i-1)?.id?:b.id;b.nextFocusRightId=order.getOrNull(i+1)?.id?:b.id}

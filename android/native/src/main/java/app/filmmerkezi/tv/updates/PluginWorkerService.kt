@@ -68,18 +68,23 @@ class PluginWorkerService:Service() {
         CommonPolicyRuntime.validate(repo,m)
         if(m.unified)CommonPolicyRuntime.register(state,listOf(m))
         require(identity==repo.getString("fingerprint")+"/"+m.id&&m.hash==record.getString("artifact"));require(m.minSdk<=Build.VERSION.SDK_INT&&m.minApp<=app.filmmerkezi.tv.BuildConfig.VERSION_CODE)
+        require(m.type!="iptv"){"IPTV paketi kod çalıştıramaz"}
         require(operation=="describe"||operation=="resolve"&&m.unified||if(m.type=="site")operation in setOf("search","browse","detail","episodes","options","filtered","parseList","collections","trim")else operation=="resolve")
         payload.optJSONObject("site")?.let{v->Sites.updateMetadata(PluginWire.site(v))}
         val file=File(store.directory,"objects/${m.hash}.jar");require(file.exists()&&file.length()==m.size.toLong())
-        val siteId=payload.getJSONObject("site").getString("id")
+        val callerSite=payload.getJSONObject("site")
+        val siteId=callerSite.getString("id")
         val all=state.getJSONObject("packages")
         val siteOwner=all.keys().asSequence().map{all.getJSONObject(it)}.firstOrNull{record->val mm=UpdateProtocol.module(record.getString("manifest").toByteArray());mm.type=="site"&&mm.site!!.getString("id")==siteId}
         val cookieScope=if(siteOwner!=null)state.getJSONObject("repositories").getJSONObject(siteOwner.getString("repo")).getString("fingerprint")+"/"+siteId else identity
         val sessionCookies=cookies.getOrPut(cookieScope){mutableListOf()}
-        val plugin=synchronized(entries){entries[identity]?:run{
+        val entryKey=identity+"@"+m.version+":"+m.hash
+        val plugin=synchronized(entries){entries[entryKey]?:run{
             require(UpdateProtocol.sha(file.readBytes())==m.hash){"Kurulu eklenti bozulmuş"};require(file.setReadOnly())
-            val loader=loaders[m.hash]?:DexClassLoader(file.path,codeCacheDir.path,null,classLoader).also{loaders[m.hash]=it}
-            (loader.loadClass(m.entry).also{require(it.classLoader===loader){"Eklenti sinifi APK tarafindan golgeleniyor"}}.getDeclaredConstructor().newInstance()as Plugin).also{entries[identity]=it}
+            val loaderKey=(if(m.standalone)"v3:" else "legacy:")+m.hash
+            val parent=if(m.standalone)PluginApiParent() else classLoader
+            val loader=loaders[loaderKey]?:DexClassLoader(file.path,codeCacheDir.path,null,parent).also{loaders[loaderKey]=it}
+            (loader.loadClass(m.entry).also{require(it.classLoader===loader){"Eklenti sinifi APK tarafindan golgeleniyor"}}.getDeclaredConstructor().newInstance()as Plugin).also{entries[entryKey]=it}
         }}
         val host=object:PluginHost {
             private val scopedNetwork=ProviderNetwork(this@PluginWorkerService,{u->allowed(u.toString())},network.client.connectionPool,sessionCookies,"plugin")
@@ -89,18 +94,23 @@ class PluginWorkerService:Service() {
                 if(m.unified){if(!app.filmmerkezi.tv.NetworkPermissionGate.allows(url,"plugin"))throw DataFailure(FailureKind.ACCESS,"Ortak CDN izni yok: ${u.host}","network-policy");return}
                 val custom=payload.optJSONObject("site")?.optString("base")?.let{runCatching{it.toHttpUrl().host}.getOrNull()}
                 require(u.host==custom||m.origins.any{origin->val pattern=origin.removePrefix("https://").replace(".","\\.").replace("*","[a-z0-9.-]+").replace("{n}","[0-9]{1,6}");Regex("^$pattern$").matches(u.host)}){"Paket ağ izni dışında: ${u.host}"}}
-            override fun request(payload:String):String=runBlocking(callJob?:kotlin.coroutines.EmptyCoroutineContext){
+            override fun request(payload:String):String=try{runBlocking(callJob?:kotlin.coroutines.EmptyCoroutineContext){
                 val o=JSONObject(payload);allowed(o.getString("url"));allowed(o.optString("referer"));fun map(k:String)=o.optJSONObject(k)?.let{x->x.keys().asSequence().associateWith{x.getString(it)}}?:emptyMap()
                 map("headers").forEach{(k,v)->if(k.equals("Origin",true)||k.equals("Referer",true))allowed(v)}
                 val supplied=map("headers")
-                val headers=if(supplied.keys.any{it.equals("User-Agent",true)})supplied else supplied+("User-Agent" to app.filmmerkezi.tv.SiteHttpPolicy.forProvider(siteId))
+                val headers=if(m.standalone||supplied.keys.any{it.equals("User-Agent",true)})supplied else supplied+("User-Agent" to app.filmmerkezi.tv.SiteHttpPolicy.forProvider(siteId))
                 val r=httpSlots.withPermit{scopedNetwork.request(WebRequest(o.getString("url"),o.optString("referer"),o.optString("method","GET"),map("fields"),if(o.isNull("body"))null else o.optString("body"),headers,o.optLong("timeoutMs",12000),o.optInt("byteLimit",2097152)))}
                 allowed(r.url);JSONObject().put("url",r.url).put("body",r.body).put("code",r.code).put("headers",JSONObject(r.headers)).toString()
+            }}catch(e:DataFailure){
+                if(!m.standalone)throw e
+                throw PluginException(e.kind.name,e.message,e.stage,e.httpCode?:0)
             }
             override fun resolver(dependencyId:String,operation:String,payload:String):String {
-                if(dependencyId=="youtube"){val o=JSONObject(payload);return runBlocking{Contracts.source(NewPipeYoutube(network).resolve(PluginWire.option(o.getJSONObject("option")),o.getString("url"))).toString()}}
+                if(dependencyId=="youtube"&&!m.standalone){val o=JSONObject(payload);return runBlocking{Contracts.source(NewPipeYoutube(network).resolve(PluginWire.option(o.getJSONObject("option")),o.getString("url"))).toString()}}
                 val d=m.dependencies.single{it.id==dependencyId};val target=d.publisher+"/"+d.id
-                return runBlocking(callJob?:kotlin.coroutines.EmptyCoroutineContext){identityLocks.getOrPut(target){kotlinx.coroutines.sync.Mutex()}.withLock{invoke(target,operation,JSONObject(payload),callJob)}}
+                val arguments=JSONObject(payload)
+                if(m.standalone){require(operation=="resolve"&&d.publisher==repo.getString("fingerprint"));arguments.put("site",callerSite)}
+                return runBlocking(callJob?:kotlin.coroutines.EmptyCoroutineContext){identityLocks.getOrPut(target){kotlinx.coroutines.sync.Mutex()}.withLock{invoke(target,operation,arguments,callJob)}}
             }
             override fun storage(operation:String,key:String,value:String):String {
                 require(key.length in 1..100&&value.length<=16384);val prefs=getSharedPreferences("plugin-"+UpdateProtocol.sha(identity.toByteArray()),0)

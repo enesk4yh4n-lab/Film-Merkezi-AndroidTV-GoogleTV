@@ -35,7 +35,7 @@ data class SiteSpec(
 }
 
 internal data class CatalogPluginMetadata(val revision:String,val sections:Map<CatalogSection,List<SectionRoute>>?,val packageId:String?=null,val browserPlaybackOrigin:String?=null,
-    val embeddedPlayback:EmbeddedPlaybackPolicy?=null)
+    val embeddedPlayback:EmbeddedPlaybackPolicy?=null, val standalone:Boolean=false, val archiveMode:String?=null)
 
 object Sites {
     /** Optional historical fixture/migration source set. The normal APK has no site inventory. */
@@ -69,6 +69,11 @@ object Sites {
         return if(code.matches(Regex("p[0-9]{3}")))code.uppercase(java.util.Locale.ROOT) else "P???"
     }
     internal fun catalogRevision(id:String)=configuration.catalog[id]?.revision.orEmpty()
+    internal fun standalone(siteId: String) = configuration.catalog[siteId]?.standalone == true
+    internal fun continuousArchive(siteId: String): Boolean =
+        configuration.catalog[siteId]?.archiveMode?.let { it == "continuous" } ?: (siteId == "izle7")
+    internal fun supportsUnnumberedArchives(siteId: String): Boolean =
+        continuousArchive(siteId) || configuration.catalog[siteId]?.archiveMode == "mixed"
     internal fun browserPlaybackOrigin(siteId:String):String? =
         configuration.catalog[siteId]?.browserPlaybackOrigin?.takeIf { isInstalled(siteId) }
     internal fun embeddedPlayback(siteId:String):EmbeddedPlaybackPolicy? =

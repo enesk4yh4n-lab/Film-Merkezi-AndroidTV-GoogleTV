@@ -128,6 +128,18 @@ class CommonNetworkPolicyTest {
         }
     }
 
+    @Test fun dizi89MediaFamilyAllowsRotatingSubdomainsOnlyForMediaAndSubtitles() {
+        val p = CommonNetworkPolicy.parse("""{"schemaVersion":1,"revision":2,"rules":[{"id":"cdn","host":"makesomthingup.click","match":"subdomains","uses":["media","subtitle"]}]}""".toByteArray())
+        for (host in listOf("one.makesomthingup.click", "cdn4.makesomthingup.click", "cdn5.makesomthingup.click")) {
+            assertTrue(host, p.allows("https://$host/video/master.m3u8", CommonNetworkPolicy.Use.MEDIA))
+            assertTrue(host, p.allows("https://$host/video/subtitle.vtt", CommonNetworkPolicy.Use.SUBTITLE))
+            assertFalse(host, p.allows("https://$host/player/index.html", CommonNetworkPolicy.Use.PLAYER))
+        }
+        for (host in listOf("makesomthingup.click", "one.makesomthingup.click.evil.com", "evil-makesomthingup.click")) {
+            assertFalse(host, p.allows("https://$host/video/master.m3u8", CommonNetworkPolicy.Use.MEDIA))
+        }
+    }
+
     @Test fun twoSuffixLabelsRequireExactlyTwoSections() {
         val p = CommonNetworkPolicy.parse(document("*.vidmoly.*.*", "suffix-wildcard"))
         for (host in listOf("srt.vidmoly.com.tr", "cdn.vidmoly.co.uk", "a.b.vidmoly.com.tr")) {

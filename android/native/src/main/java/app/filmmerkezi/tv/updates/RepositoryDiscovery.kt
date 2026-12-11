@@ -8,9 +8,12 @@ import java.io.IOException
 import java.net.URLEncoder
 
 data class RepositorySearchResult(val fullName:String,val branch:String,val description:String,
-    val address:String="",val sites:Int=0,val resolvers:Int=0)
+    val address:String="",val sites:Int=0,val resolvers:Int=0,val iptv:Int=0)
 data class RepositorySearchPage(val query:String,val user:Boolean,val page:Int,val items:List<RepositorySearchResult>,
     val next:Boolean=false,val incomplete:Boolean=false,val verificationFailures:Int=0)
+
+internal fun standaloneIndexUrl(index: String): String =
+    index.substringBeforeLast('/') + "/v3/" + UpdateProtocol.INDEX
 
 /** Discovery is public and read-only. An item is shown only after its Android index signature passes. */
 class RepositoryDiscovery(private val read:suspend(String,Int)->ByteArray,private val now:()->Long={System.nanoTime()/1_000_000},private val timeoutMs:Long=25000) {
@@ -44,6 +47,10 @@ class RepositoryDiscovery(private val read:suspend(String,Int)->ByteArray,privat
             val path=result.address.removePrefix(root);UpdateProtocol.path(path);require(path.substringAfterLast('/')==UpdateProtocol.INDEX)
             return UpdateTransport.repository(result.address)
         }
+        standalone(root)?.let { return it.first }
+        return readmeAddress(result,root)
+    }
+    private suspend fun readmeAddress(result:RepositorySearchResult, root:String):String {
         var body=optional(root+"README.md",262144)?.toString(Charsets.UTF_8)
         if(body==null){
             val raw=optional("https://api.github.com/repos/${result.fullName}/readme?ref="+encode(result.branch),524288)
@@ -53,6 +60,24 @@ class RepositoryDiscovery(private val read:suspend(String,Int)->ByteArray,privat
             }
         }
         return UpdateTransport.repository(root+(body?.let(::marker)?:UpdateProtocol.INDEX))
+    }
+    private suspend fun signedIndex(url:String, raw:ByteArray):UpdateProtocol.Index {
+        val index=UpdateProtocol.index(raw)
+        val sig=read(url.removeSuffix(".json")+".sig",2048).toString(Charsets.US_ASCII)
+        UpdateProtocol.verify(raw,sig,index.publicKey)
+        return index
+    }
+    private suspend fun standalone(root:String):Pair<String,UpdateProtocol.Index>? {
+        val legacyUrl=root+UpdateProtocol.INDEX
+        val url=standaloneIndexUrl(legacyUrl)
+        val raw=optional(url,UpdateProtocol.INDEX_LIMIT)?:return null
+        val next=signedIndex(url,raw)
+        require(next.schema==3){"Geçiş dizininde bağımsız eklenti indeksi bulunamadı."}
+        optional(legacyUrl,UpdateProtocol.INDEX_LIMIT)?.let{ previous ->
+            val legacy=signedIndex(legacyUrl,previous)
+            require(next.id==legacy.id&&next.publicKey==legacy.publicKey&&next.revision>=legacy.revision){"Eklenti depo geçişi doğrulanamadı."}
+        }
+        return url to next
     }
     suspend fun repository(value:String):String {
         val uri=java.net.URI(UpdateTransport.https(value.trim()))
@@ -66,14 +91,21 @@ class RepositoryDiscovery(private val read:suspend(String,Int)->ByteArray,privat
         return UpdateTransport.repository(value)
     }
     private suspend fun verify(result:RepositorySearchResult):RepositorySearchResult? {
-        val root=base(result);var url=root+UpdateProtocol.INDEX
-        var raw=optional(url,UpdateProtocol.INDEX_LIMIT)
-        if(raw==null){url=address(result);if(url==root+UpdateProtocol.INDEX)return null;raw=optional(url,UpdateProtocol.INDEX_LIMIT)?:return null}
-        val index=UpdateProtocol.index(raw)
-        val sig=read(url.removeSuffix(".json")+".sig",2048).toString(Charsets.US_ASCII)
-        UpdateProtocol.verify(raw,sig,index.publicKey)
+        val root=base(result)
+        val (url,index)=standalone(root)?:run {
+            val defaultUrl=root+UpdateProtocol.INDEX
+            val defaultRaw=optional(defaultUrl,UpdateProtocol.INDEX_LIMIT)
+            if(defaultRaw!=null)defaultUrl to signedIndex(defaultUrl,defaultRaw)
+            else {
+                val customUrl=readmeAddress(result,root)
+                if(customUrl==defaultUrl)return null
+                val raw=optional(customUrl,UpdateProtocol.INDEX_LIMIT)?:return null
+                customUrl to signedIndex(customUrl,raw)
+            }
+        }
         val entries=index.packages.distinctBy{it.id}
-        return result.copy(address=url,sites=entries.count{it.type=="site"},resolvers=entries.count{it.type=="resolver"})
+        return result.copy(address=url,sites=entries.count{it.type=="site"},resolvers=entries.count{it.type=="resolver"},
+            iptv=entries.count{it.type=="iptv"})
     }
     suspend fun search(text:String="",user:Boolean=false,page:Int=1,refresh:Boolean=false):RepositorySearchPage {
         require(page in 1..10){"Arama sayfası geçersiz."};val term=query(text,user);val key="$user|$term|$page"

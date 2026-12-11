@@ -30,7 +30,9 @@ object PackageSets {
         CommonPolicyRuntime.register(state,active)
         val metadata=active.mapNotNull{m->m.site?.let{
             val browserOrigin=it.optString("browserPlaybackOrigin").takeIf(String::isNotEmpty)?.trimEnd('/')
-            it.getString("id") to CatalogPluginMetadata(m.id+"@"+m.version+":"+m.hash,CatalogSection.fromManifest(it),m.id,browserOrigin,m.embeddedPlayback)
+            val archiveMode = if (m.standalone) it.optString("episodeNumbering", "seasoned") else null
+            it.getString("id") to CatalogPluginMetadata(m.id+"@"+m.version+":"+m.hash,
+                CatalogSection.fromManifest(it),m.id,browserOrigin,m.embeddedPlayback,m.standalone,archiveMode)
         }}.toMap()
         Sites.installed(orderedSites(active),metadata)
     }
@@ -61,9 +63,10 @@ object PackageSets {
         }
         val siteIds=modules.values.filter{it.type=="site"}.map{it.site!!.getString("id")}
         require(siteIds.distinct().size==siteIds.size){"İki eklenti aynı site kimliğini kullanıyor"}
-        modules.values.forEach { m -> m.dependencies.forEach { d ->
+        modules.forEach { (key,m) -> m.dependencies.forEach { d ->
             val dependency=modules[d.publisher+"/"+d.id]
             require(dependency!=null&&dependency.type=="resolver"&&d.accepts(dependency.version)){"${m.name} için uyumlu ${d.id} gerekli"}
+            if(m.standalone)require(dependency.standalone&&key.substringBefore('/')==d.publisher){"Yönetilen bileşen aynı yayıncıya ait olmalı"}
         }}
         val visiting=mutableSetOf<String>();val visited=mutableSetOf<String>()
         fun visit(key:String){if(key in visited)return;require(visiting.add(key)){"Bağımlılık döngüsü"};modules.getValue(key).dependencies.forEach{visit(it.publisher+"/"+it.id)};visiting.remove(key);visited.add(key)}

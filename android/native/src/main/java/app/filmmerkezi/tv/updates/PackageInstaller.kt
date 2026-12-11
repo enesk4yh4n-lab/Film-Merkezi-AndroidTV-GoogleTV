@@ -18,8 +18,10 @@ class PackageInstaller(private val manager:DistributionManager) {
         val raw=manager.transport.bytes(base+e.manifest);require(UpdateProtocol.sha(raw)==e.hash){"Manifest özeti eşleşmiyor"}
         val sig=manager.transport.bytes(base+e.manifest.removeSuffix(".json")+".sig",2048).toString(Charsets.US_ASCII)
         UpdateProtocol.verify(raw,sig,repo.getString("publicKey"));val m=UpdateProtocol.module(raw)
-        require(m.unified==(manager.index(repo).policy!=null)){"Paket ve depo SDK biçimi uyuşmuyor"}
+        val schema=manager.index(repo).schema
+        require(schema==m.repositorySchema){"Paket ve depo SDK biçimi uyuşmuyor"}
         CommonPolicyRuntime.validate(repo,m)
+        if(m.standalone)require(m.dependencies.all{it.publisher==repo.getString("fingerprint")}){"Yönetilen bileşen aynı yayıncıya ait olmalı"}
         require(m.id==e.id&&m.version==e.version&&m.type==e.type&&m.minApp==e.minApp){"Depo kaydı ve manifest uyuşmuyor"}
         require(m.minApp<=manager.installedCode&&m.minSdk<=Build.VERSION.SDK_INT){"Bu eklenti için daha yeni uygulama/Android gerekiyor"}
         return Candidate(repo,m,raw,sig)
@@ -57,10 +59,10 @@ class PackageInstaller(private val manager:DistributionManager) {
         collectGarbage()
         val objects=File(manager.store.directory,"objects").apply{mkdirs()};val state=manager.store.snapshot();val staged=JSONObject((state.optJSONObject("pending")?:state.getJSONObject("packages")).toString())
         val replacements=PackageSets.replacedProviders(staged,plan.associate{it.identity to it.manifest})
-        for(c in plan){require(c.replaces.toSet()==replacements[c.identity].orEmpty().toSet()){"Kurulum planı değişti; yeniden seçin."};c.replaces.forEach{staged.remove(it)}}
+        for(c in plan){require(c.replaces.toSet()==replacements[c.identity].orEmpty().toSet()){"Kurulum planı değişti; yeniden seçin."};requireNotOlder(staged,c)}
         for(c in plan){val m=c.manifest
             fetch(c,objects,completed,total,progress,onState)
-            staged.put(c.identity,record(c))
+            replaceRecord(staged,c)
             completed+=m.size
         }
         commitStaged(state,staged)
@@ -70,6 +72,12 @@ class PackageInstaller(private val manager:DistributionManager) {
         .put("manifest",c.raw.toString(Charsets.UTF_8)).put("signature",c.signature)
         .put("artifact",c.manifest.hash).put("enabled",true)
 
+    private fun replaceRecord(set:JSONObject,c:Candidate){
+        val old=set.optJSONObject(c.identity)?:c.replaces.firstNotNullOfOrNull(set::optJSONObject)
+        c.replaces.forEach(set::remove)
+        set.put(c.identity,record(c).put("enabled",old?.optBoolean("enabled",true)?:true))
+    }
+
     private suspend fun fetch(c:Candidate,objects:File,completed:Long,total:Long,
         progress:(String,Long)->Unit,onState:(InstallProgress)->Unit){
             val m=c.manifest
@@ -77,10 +85,10 @@ class PackageInstaller(private val manager:DistributionManager) {
             if(!target.exists()||target.length()!=m.size.toLong()||UpdateProtocol.sha(target.readBytes())!=m.hash){
                 val used=objects.listFiles().orEmpty().sumOf{it.length()};require(used+m.size<=64L*1024*1024){"Eklenti alanı dolu; önce kullanılmayan paketleri kaldırın"}
                 val temporary=File(objects,"download-${m.hash}.jar")
-                try{onState(InstallProgress(InstallPhase.DOWNLOADING,m.name,completed,total));manager.transport.download(c.repo.getString("url").substringBeforeLast('/')+"/"+m.artifact,temporary,m.size,m.hash){progress(m.name,it);onState(InstallProgress(InstallPhase.DOWNLOADING,m.name,completed+it,total))};onState(InstallProgress(InstallPhase.VERIFYING,m.name,completed+m.size,total));validateJar(temporary);require(temporary.renameTo(target)){"Doğrulanan paket yerleştirilemedi"}}finally{temporary.delete()}
+                try{onState(InstallProgress(InstallPhase.DOWNLOADING,m.name,completed,total));manager.transport.download(c.repo.getString("url").substringBeforeLast('/')+"/"+m.artifact,temporary,m.size,m.hash){progress(m.name,it);onState(InstallProgress(InstallPhase.DOWNLOADING,m.name,completed+it,total))};onState(InstallProgress(InstallPhase.VERIFYING,m.name,completed+m.size,total));validateArtifact(temporary,m);require(temporary.renameTo(target)){"Doğrulanan paket yerleştirilemedi"}}finally{temporary.delete()}
             }
             currentCoroutineContext().ensureActive();onState(InstallProgress(InstallPhase.VERIFYING,m.name,completed+m.size,total))
-            validateJar(target);require(target.setReadOnly()){"Paket salt okunur yapılamadı"}
+            validateArtifact(target,m);require(target.setReadOnly()){"Paket salt okunur yapılamadı"}
     }
     private suspend fun commitStaged(state:JSONObject,staged:JSONObject,remaining:JSONObject?=null,finishJob:Boolean=false){
         PackageSets.validate(state,staged,manager.installedCode,Build.VERSION.SDK_INT)
@@ -108,7 +116,7 @@ class PackageInstaller(private val manager:DistributionManager) {
                 val d=a.getJSONObject(index);d.getString("publisher")+"/"+d.getString("id")
             }}.orEmpty()
             val problem=UpdateProblem.entries.firstOrNull{it.name==entry.optString("problem")}
-            InstallJobItem(key,entry.getString("name"),entry.getString("status"),metadata.optString("type")=="site",dependencies,problem,
+            InstallJobItem(key,entry.getString("name"),entry.getString("status"),UpdateProtocol.isInstallable(metadata.optString("type")),dependencies,problem,
                 entry.optInt("httpCode").takeIf{it in 400..599})
         }.toList()
         val available=(state.optJSONObject("pending")?:state.getJSONObject("packages")).keys().asSequence().toSet()
@@ -127,8 +135,7 @@ class PackageInstaller(private val manager:DistributionManager) {
             for(c in plan){
                 require(c.replaces.toSet()==replacements[c.identity].orEmpty().toSet()){"Kurulum planı değişti; yeniden seçin."}
                 requireNotOlder(staged,c)
-                c.replaces.forEach{staged.remove(it)}
-                staged.put(c.identity,record(c))
+                replaceRecord(staged,c)
             }
             PackageSets.validate(state,staged,manager.installedCode,Build.VERSION.SDK_INT)
             state.put("installJob",entries)
@@ -188,7 +195,7 @@ class PackageInstaller(private val manager:DistributionManager) {
         val existing=state.optJSONObject("pending")?:state.getJSONObject("packages")
         val staged=JSONObject(existing.toString())
         val used=mutableSetOf<String>()
-        for(root in plan.values.filter{it.manifest.type=="site"}){
+        for(root in plan.values.filter{UpdateProtocol.isInstallable(it.manifest.type)}){
             val needed=linkedSetOf<String>()
             fun add(c:Candidate):Boolean {
                 if(c.identity in needed)return true
@@ -207,11 +214,10 @@ class PackageInstaller(private val manager:DistributionManager) {
             val next=JSONObject(staged.toString())
             for(key in needed){val c=plan.getValue(key)
                 requireNotOlder(next,c)
-                c.replaces.forEach{next.remove(it)}
-                next.put(key,record(c))
+                replaceRecord(next,c)
             }
             if(runCatching{PackageSets.validate(state,next,manager.installedCode,Build.VERSION.SDK_INT)}.isFailure)continue
-            for(key in needed){val c=plan.getValue(key);c.replaces.forEach{staged.remove(it)};staged.put(key,record(c))}
+            for(key in needed)replaceRecord(staged,plan.getValue(key))
             used.addAll(needed)
         }
         require(used.isNotEmpty()){ "Bağımlılıklarıyla birlikte hazır eklenti yok" }
@@ -221,10 +227,31 @@ class PackageInstaller(private val manager:DistributionManager) {
     }
 
     suspend fun cancelJob()=mutex.withLock { manager.store.commit{it.remove("installJob")} }
-    fun validateJar(file:File){
-        ZipFile(file).use{zip->val entries=zip.entries().asSequence().toList();require(entries.size in 1..64&&entries.any{it.name=="classes.dex"}){"Geçerli Kotlin/DEX paketi değil"}
-            var total=0L;for(e in entries){UpdateProtocol.path(e.name.trimEnd('/'));require(!e.name.endsWith(".so")&&!e.name.startsWith("lib/")){"Native ikili eklentiyle kurulamaz"};if(e.isDirectory)continue
-                zip.getInputStream(e).use{input->val buffer=ByteArray(8192);while(true){val n=input.read(buffer);if(n<0)break;total+=n;require(total<=8L*1024*1024){"Açılmış paket boyut sınırı"}}}}
+    private fun validateArtifact(file:File,m:UpdateProtocol.Module){
+        if(m.type=="iptv") LiveChannels.readPackage(file,m.id) else validateJar(file,m.standalone)
+    }
+    fun validateJar(file:File, standalone:Boolean=false){
+        // Independent packages include their own resolver dependencies.
+        val expandedLimit = (if (standalone) 12L else 8L) * 1024 * 1024
+        ZipFile(file).use { zip ->
+            val entries = zip.entries().asSequence().toList()
+            require(entries.size in 1..64 && entries.any { it.name == "classes.dex" } &&
+                entries.map { it.name }.distinct().size == entries.size) { "Geçerli Kotlin/DEX paketi değil" }
+            var total = 0L
+            val buffer = ByteArray(8192)
+            for (entry in entries) {
+                UpdateProtocol.path(entry.name.trimEnd('/'))
+                require(!entry.name.endsWith(".so") && !entry.name.startsWith("lib/")) { "Native ikili site eklentisiyle kurulamaz" }
+                if (entry.isDirectory) continue
+                zip.getInputStream(entry).use { input ->
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= expandedLimit) { "Açılmış paket boyut sınırı" }
+                    }
+                }
+            }
         }
     }
     suspend fun activate(){manager.store.commit{s->val pending=s.optJSONObject("pending")?:error("Hazir paket yok");PackageSets.validate(s,pending,manager.installedCode,Build.VERSION.SDK_INT);PackageSets.rememberSites(s,s.getJSONObject("packages"),pending);s.put("previous",s.getJSONObject("packages")).put("packages",pending).put("bootPending",false).put("needsBoot",true);s.remove("pending")}}

@@ -1,7 +1,12 @@
 <resources>
+    <string name="tv_interactive_playlist_unreachable">The stream was found, but the video server did not return a valid playlist. Choose another source or try again.</string>
+    <string name="tv_interactive_playlist_missing">The browser did not find the episode playlist before timing out. Choose another source or try again.</string>
     <string name="player_waiting_sources">Available sources failed. Looking for other sources…</string>
     <string name="tv_browser_not_available">No browser can open this link. Install a browser such as Chrome.</string>
     <string name="tv_embedded_preparing">Preparing stream…</string>
+    <string name="tv_interactive_browser_open">Prepare in browser</string>
+    <string name="tv_interactive_browser_play">Use the play button on the page. The app player opens when the episode is ready. Back cancels.</string>
+    <string name="tv_interactive_browser_update">This site needs a newer Android System WebView. Update the system app or choose another source.</string>
     <string name="tv_embedded_failed">The stream address could not be loaded.</string>
     <string name="tv_embedded_browser">Open in browser</string>
     <string name="classic_name">Film Merkezi Classic</string>
@@ -317,6 +322,7 @@
     <string name="live_notice">Local live playback test</string>
     <string name="player_preparing">Preparing %1$s…</string>
     <string name="player_source">Source: %1$s</string>
+    <string name="player_part_number">Part %1$d/%2$d</string>
     <string name="player_retrying">Reconnecting to %1$s</string>
     <string name="player_switching">Switching to %1$s</string>
     <string name="player_switch_success">Playback continues with %1$s.</string>

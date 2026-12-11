@@ -25,6 +25,17 @@ internal class PlaybackDevicePolicy(private val context:Context) {
     private val hdrTypes=if(Build.VERSION.SDK_INT>=24)runCatching{
         (context.getSystemService(Context.WINDOW_SERVICE)as WindowManager).defaultDisplay.hdrCapabilities?.supportedHdrTypes?.toSet()?:emptySet()
     }.getOrDefault(emptySet())else emptySet()
+    fun allowsReportedSizeForHigh10Trial(format: Format, decoderName: String?): Boolean {
+        if (format.sampleMimeType != MimeTypes.VIDEO_H264 || !AvcLevelProbe.isHigh10(format.codecs) ||
+            format.width <= 0 || format.height <= 0 || !allows(format, true)) return false
+        return runCatching {
+            MediaCodecUtil.getDecoderInfos(MimeTypes.VIDEO_H264, false, false).any {
+                !it.softwareOnly && (decoderName == null || it.name == decoderName) &&
+                    it.isVideoSizeAndRateSupported(format.width, format.height, format.frameRate.toDouble())
+            }
+        }.getOrDefault(false)
+    }
+
     fun allows(format:Format,rendererSupported:Boolean,actual:Boolean=false):Boolean {
         // I-frame/trick-play renditions are not normal video or user quality choices.
         if(!PlaybackTrackRole.normal(format.roleFlags))return false
@@ -39,11 +50,21 @@ internal class PlaybackDevicePolicy(private val context:Context) {
             }
             if(!PlaybackHdrPolicy.allows(hdr,displayOk)||mime !in types)return false
             return runCatching{
-                val decoders=MediaCodecUtil.getDecoderInfos(mime,false,false).filter{
-                    format.width<=0||format.height<=0||it.isVideoSizeAndRateSupported(format.width,format.height,format.frameRate.toDouble())}
+                val alternateRate = if (!hdr && mime == MimeTypes.VIDEO_H264)
+                    AvcLevelProbe.capabilityFrameRate(format.codecs, format.width, format.height, format.frameRate) else null
+                val candidates = MediaCodecUtil.getDecoderInfos(mime, false, false)
+                val exact = candidates.filter {
+                    format.width <= 0 || format.height <= 0 ||
+                        it.isVideoSizeAndRateSupported(format.width, format.height, format.frameRate.toDouble())
+                }
+                val probeFormat = if (exact.isEmpty() && alternateRate != null)
+                    format.buildUpon().setFrameRate(alternateRate).build() else format
+                val decoders = if (probeFormat === format) exact else candidates.filter {
+                    it.isVideoSizeAndRateSupported(probeFormat.width, probeFormat.height, probeFormat.frameRate.toDouble())
+                }
                 // Tolerate overstated AVC labels only within an actual decoder's size/rate support.
                 if(!actual&&mime==MimeTypes.VIDEO_H264)return@runCatching decoders.isNotEmpty()
-                decoders.any{it.isFormatSupported(context,format)} ||
+                decoders.any{it.isFormatSupported(context,probeFormat)} ||
                     (if(mime==MimeTypes.VIDEO_H264)AvcLevelProbe.boundedCodec(format.codecs,format.width,format.height,format.frameRate)else null)
                         ?.let{bounded->decoders.any{it.isFormatSupported(context,format.buildUpon().setCodecs(bounded).build())}}==true ||
                     (mime==MimeTypes.VIDEO_H264&&decoders.isNotEmpty()&&

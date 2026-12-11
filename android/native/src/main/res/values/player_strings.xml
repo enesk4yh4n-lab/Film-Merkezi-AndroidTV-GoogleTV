@@ -1,6 +1,11 @@
 <resources>
+    <string name="tv_interactive_playlist_unreachable">Yayın listesi bulundu ancak video sunucusu geçerli bir yanıt vermedi. Başka bir kaynak seçebilir veya yeniden deneyebilirsiniz.</string>
+    <string name="tv_interactive_playlist_missing">Tarayıcıda süre dolmadan bölümün yayın listesi bulunamadı. Başka bir kaynak seçebilir veya yeniden deneyebilirsiniz.</string>
     <string name="tv_browser_not_available">Bu bağlantıyı açabilecek bir tarayıcı yok. Chrome veya başka bir tarayıcı yükleyin.</string>
     <string name="tv_embedded_preparing">Yayın hazırlanıyor…</string>
+    <string name="tv_interactive_browser_open">Tarayıcı ile hazırla</string>
+    <string name="tv_interactive_browser_play">Sayfadaki oynat düğmesini kullanın. Bölüm hazır olunca uygulama oynatıcısı açılır. Geri: iptal.</string>
+    <string name="tv_interactive_browser_update">Bu sitenin oynatıcısı daha yeni bir Android System WebView sürümü istiyor. Sistem uygulamasını güncelleyin veya başka bir kaynak seçin.</string>
     <string name="tv_embedded_failed">Yayın adresi alınamadı.</string>
     <string name="tv_embedded_browser">Tarayıcıda aç</string>
     <string name="tv_player_rewind">−10 sn</string>

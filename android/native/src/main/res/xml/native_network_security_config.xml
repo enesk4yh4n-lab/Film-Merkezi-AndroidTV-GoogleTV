@@ -7,4 +7,11 @@
             <certificates src="@raw/isrg_root_x2" />
         </trust-anchors>
     </base-config>
+    <domain-config>
+        <domain includeSubdomains="false">media.duhnet.tv</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/globalsign_root_r6" />
+        </trust-anchors>
+    </domain-config>
 </network-security-config>

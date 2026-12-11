@@ -34,11 +34,13 @@ internal object CommonPolicyRuntime {
         if (module.unified) require(policy(repo).revision >= module.minPolicy) { "Eklenti için ortak CDN listesini güncelleyin" }
     }
     fun register(state: JSONObject, modules: Collection<UpdateProtocol.Module>) {
-        if (modules.none { it.unified }) { NetworkPermissionGate.checker = null; return }
+        if (modules.none { it.unified && it.type != "iptv" }) { NetworkPermissionGate.checker = null; return }
         val repos = state.getJSONObject("repositories")
         // All trusted stored policies form the same permission pool for every plugin.
         val policies = repos.keys().asSequence().map { repos.getJSONObject(it) }
-            .filter { it.has("networkPolicy") }.map(::policy).toList()
+            .filter { repo ->
+                repo.has("networkPolicy") && repo.optBoolean("iptvRepository").not()
+            }.map(::policy).toList()
         require(policies.isNotEmpty())
         NetworkPermissionGate.checker = { address, purpose ->
             val use = runCatching { CommonNetworkPolicy.Use.valueOf(purpose.uppercase(Locale.ROOT)) }.getOrNull()
@@ -56,5 +58,17 @@ internal object CommonPolicyRuntime {
                     Sites.all.any{url.host in SiteAddresses.hosts(it)}
             }
         }
+    }
+
+    fun iptvPolicy(state:JSONObject, repository:String):CommonNetworkPolicy {
+        val repo=state.getJSONObject("repositories").getJSONObject(repository)
+        require(repo.optBoolean("enabled",true))
+        val raw=repo.getString("index").toByteArray()
+        UpdateProtocol.verify(raw,repo.getString("signature"),repo.getString("publicKey"))
+        val index=UpdateProtocol.index(raw)
+        require(index.schema==UpdateProtocol.IPTV_SCHEMA)
+        val descriptor=requireNotNull(index.policy)
+        require(repo.getJSONObject("networkPolicy").getString("hash")==descriptor.hash)
+        return policy(repo)
     }
 }

@@ -29,6 +29,7 @@ interface TvData {
     suspend fun filterOptions(siteId:String):FilterOptions=FilterOptions()
     suspend fun detail(card:Card):Detail
     suspend fun episodes(card:Card):List<Episode>
+    suspend fun unnumberedEpisodes(card:Card,next:PageCursor?=null):CatalogPage=CatalogPage(emptyList())
     suspend fun episodeCatalog(card:Card):SeriesEpisodes=SeriesEpisodes(episodes(card))
     fun recommendations(criteria:CatalogQuery,siteId:String):Flow<RecommendationResult> = flowOf(RecommendationResult(emptyList(),0,0,0,true))
     suspend fun collections():List<Card> = emptyList()
@@ -47,6 +48,7 @@ interface TvData {
         EpisodeSourcePool.observe(item,crossSite,::detail,{sourcePool(item.card,emptyList(),crossSite,gate)},gate)
     fun refreshSourcePool(card:Card,item:UnifiedItem?,initial:List<SourceOption>,crossSite:Boolean,gate:suspend()->Unit):Flow<SourcePool> =
         if(item!=null)episodeSourcePool(item,crossSite,gate)else sourcePool(card,initial,crossSite,gate)
+    suspend fun checkSourceAllowed(option: SourceOption) {}
     suspend fun resolve(option:SourceOption):ResolvedSource
     suspend fun records():List<LibraryRecord>
     suspend fun recordsPage(listedOnly:Boolean,offset:Int,limit:Int):List<LibraryRecord> =
@@ -125,6 +127,15 @@ internal class TvServices private constructor(context:Context):TvData {
         checkVisible(d.card);return d
     }
     override suspend fun episodes(card:Card):List<Episode> = episodeCatalog(card).episodes
+    override suspend fun unnumberedEpisodes(card:Card,next:PageCursor?):CatalogPage {
+        checkVisible(card)
+        if(!Sites.supportsUnnumberedArchives(card.ref.siteId)||card.ref.kind!=ContentKind.SERIES)return CatalogPage(emptyList())
+        val site=Sites.get(card.ref.siteId)
+        val page=next?:PageCursor(site.id,card.ref.pageUrl,1)
+        require(page.siteId==site.id&&site.catalogUrl(page.url)?.substringBefore('?')==card.ref.pageUrl.substringBefore('?'))
+        val result=repository.provider(site.id).episodeArchive(card,page)
+        return result.copy(cards=result.cards.filter{it.ref.kind==ContentKind.EPISODE&&it.episodeNumber==null}.map{it.copy(seriesRef=card.ref,seriesIdentity=ContentIdentity.key(card))})
+    }
     override suspend fun episodeCatalog(card:Card):SeriesEpisodes{checkVisible(card);val c=card.copy(workId=works.item(card).identity);val result=repository.episodeCatalog(c);seriesTracking.observe(c,result.episodes,result.complete);return result}
     override suspend fun tracking(card:Card):SeriesTracking{playbackLedger.recover();return seriesTracking.state(works.item(card).card)}
     override suspend fun followed():List<SeriesTracking>{
@@ -173,9 +184,12 @@ internal class TvServices private constructor(context:Context):TvData {
             }else emptyList()
             pools.observe(card,(local+initial).distinctBy{it.scoped().id},crossSite,gate,force=true).collect{emit(it)}
         }
-    override suspend fun resolve(option:SourceOption):ResolvedSource {
+    override suspend fun checkSourceAllowed(option: SourceOption) {
         if(!settings.value.sourceAllowed(option.content.siteId))throw DataFailure(FailureKind.ACCESS,"Bu sitenin kaynakları ayarlardan kapatılmış","site-settings")
         works.sourceCard(option.content)?.let{checkVisible(it)}
+    }
+    override suspend fun resolve(option:SourceOption):ResolvedSource {
+        checkSourceAllowed(option)
         return resolver.resolve(option)
     }
     override suspend fun records():List<LibraryRecord>{playbackLedger.recover();val rows=(library.records()+library.records(true)).distinctBy{it.identity}.sortedByDescending{it.updatedAt};return canonicalRecords(rows)}
@@ -203,7 +217,7 @@ internal class TvServices private constructor(context:Context):TvData {
     }
 }
 
-enum class TvScreen { HOME,MOVIES,SERIES,DISCOVER,SEARCH,LIBRARY,HISTORY,DETAIL,ABOUT,ANIMATION,DRAMA_SHORT,FOLLOWING;
+enum class TvScreen { HOME,MOVIES,SERIES,DISCOVER,SEARCH,LIBRARY,HISTORY,DETAIL,ABOUT,ANIMATION,DRAMA_SHORT,FOLLOWING,LIVE_TV;
     val section get()=when(this){ANIMATION->CatalogSection.ANIMATION;DRAMA_SHORT->CatalogSection.DRAMA_SHORT;else->null}
 }
 data class TvNav(val screen:TvScreen=TvScreen.HOME,val item:UnifiedItem?=null,val query:String="",val season:Int=-1,val episodePage:Int=0,val history:Boolean=false,val libraryPage:Int=0,val searchType:SearchType=SearchType.ALL,val searchPage:Int=0)

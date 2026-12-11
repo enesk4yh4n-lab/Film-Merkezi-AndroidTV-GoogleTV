@@ -14,12 +14,16 @@ class RepositoryDiscoveryTest {
         private val key=KeyPairGenerator.getInstance("RSA").apply{initialize(2048)}.generateKeyPair()
         private const val root="https://raw.githubusercontent.com/example/film-merkezi/main/"
     }
-    private fun signed(platform:String="android"):Map<String,ByteArray>{
+    private fun signed(platform:String="android",schema:Int=1,repoId:String="example"):Map<String,ByteArray>{
         val entry=JSONObject().put("id","p002").put("version","1.0.0").put("type","site").put("name","Site")
             .put("manifest","packages/p002/1.0.0/manifest.json").put("manifestSha256","a".repeat(64)).put("minAppVersionCode",38)
-        val raw=JSONObject().put("schemaVersion",1).put("platform",platform).put("runtime",UpdateProtocol.RUNTIME)
-            .put("id","example").put("name","Example").put("publicKey",Base64.getEncoder().encodeToString(key.public.encoded))
-            .put("revision",1).put("packages",JSONArray().put(entry)).toString().toByteArray()
+        val index=JSONObject().put("schemaVersion",schema).put("platform",platform)
+            .put("runtime",if(schema==3)UpdateProtocol.STANDALONE_RUNTIME else UpdateProtocol.RUNTIME)
+            .put("id",repoId).put("name","Example").put("publicKey",Base64.getEncoder().encodeToString(key.public.encoded))
+            .put("revision",schema).put("packages",JSONArray().put(entry))
+        if(schema==3)index.put("networkPolicy",JSONObject().put("path","network-policy.json")
+            .put("sha256","a".repeat(64)).put("revision",1).put("size",100))
+        val raw=index.toString().toByteArray()
         val sig=Signature.getInstance("SHA256withRSA").run{initSign(key.private);update(raw);Base64.getEncoder().encode(sign())}
         return mapOf(UpdateProtocol.INDEX to raw,UpdateProtocol.INDEX.removeSuffix(".json")+".sig" to sig)
     }
@@ -36,7 +40,23 @@ class RepositoryDiscoveryTest {
         assertEquals(root+UpdateProtocol.INDEX,found.items.single().address)
         val query=URLDecoder.decode(calls.first().substringAfter("q=").substringBefore('&'),"UTF-8")
         assertEquals("film-merkezi in:name",query);assertFalse(calls.first().contains("in%3Areadme"))
-        assertEquals(3,calls.size)
+        assertEquals(4,calls.size)
+    }
+    @Test fun standaloneIndexTakesPrecedenceOnlyForTheSameRepository()=runBlocking {
+        val legacy=signed()
+        suspend fun search(next:Map<String,ByteArray>):RepositorySearchPage {
+            val discovery=RepositoryDiscovery({url,_->when {
+                url.contains("/search/")->page(result())
+                url.startsWith(root+"v3/")->next[url.removePrefix(root+"v3/")]?:missing()
+                url.startsWith(root)->legacy[url.removePrefix(root)]?:missing()
+                else->missing()
+            }})
+            return discovery.search()
+        }
+        assertEquals(root+"v3/"+UpdateProtocol.INDEX,search(signed(schema=3)).items.single().address)
+        val mismatch=search(signed(schema=3,repoId="other"))
+        assertTrue(mismatch.items.isEmpty())
+        assertEquals(1,mismatch.verificationFailures)
     }
     @Test fun tizenUnsignedAndTamperedIndicesNeverBecomeAndroidResults()=runBlocking {
         val valid=signed();val tizen=signed("tizen")
@@ -70,11 +90,11 @@ class RepositoryDiscoveryTest {
     }
     @Test fun unsafeOrConflictingReadmeMarkersAreRejected()=runBlocking {
         for(marker in listOf("../${UpdateProtocol.INDEX}","https://elsewhere.example/${UpdateProtocol.INDEX}","a/%2e%2e/${UpdateProtocol.INDEX}")){
-            val d=RepositoryDiscovery({_,_->"<!-- film-merkezi-android-repository: $marker -->".toByteArray()})
+            val d=RepositoryDiscovery({url,_->if(url.endsWith("README.md"))"<!-- film-merkezi-android-repository: $marker -->".toByteArray() else missing()})
             assertTrue(reject{d.address(RepositorySearchResult("example/film-merkezi","main",""))} is IllegalArgumentException)
         }
-        val d=RepositoryDiscovery({_,_->("<!-- film-merkezi-android-repository: ${UpdateProtocol.INDEX} -->\n"+
-            "<!-- film-merkezi-android-repository: another/${UpdateProtocol.INDEX} -->").toByteArray()})
+        val d=RepositoryDiscovery({url,_->if(url.endsWith("README.md"))("<!-- film-merkezi-android-repository: ${UpdateProtocol.INDEX} -->\n"+
+            "<!-- film-merkezi-android-repository: another/${UpdateProtocol.INDEX} -->").toByteArray() else missing()})
         assertTrue(reject{d.address(RepositorySearchResult("example/film-merkezi","main",""))} is IllegalArgumentException)
     }
     @Test fun cacheIsScopedExpiresAndExplicitRefreshBypassesIt()=runBlocking {

@@ -45,6 +45,14 @@ class PlaybackVariantsTest {
         assertEquals("360",PlaybackVariants.prepare(s,360).getString("variantId"))
         assertEquals("360-separate",PlaybackVariants.prepare(s.put("variantId","360-separate"),360).getString("variantId"))
     }
+    @Test fun startupRecoveryCanStepDownThroughReportedResolutionsWithoutBitrates(){
+        val s=source()
+        s.getJSONArray("variants").put(JSONObject().put("id","480").put("url","https://cdn.example.test/v480").put("height",480))
+        val active=PlaybackVariants.prepare(s,0)
+        assertEquals("480",PlaybackVariants.lowerBitrate(active,emptySet(),700000){true}?.getString("variantId"))
+        assertEquals("360",PlaybackVariants.lowerBitrate(active,setOf("480"),700000){true}?.getString("variantId"))
+        assertNull(PlaybackVariants.lowerBitrate(active,setOf("480"),700000){it.optInt("height")>=480})
+    }
     @Test fun highResolutionCandidatesSurviveAndOnlyDevicePredicateFiltersSelection(){
         val s=source();val values=s.getJSONArray("variants")
         for(h in listOf(1080,1440,2160,4320))values.put(JSONObject().put("id",h.toString()).put("height",h).put("fps",60)

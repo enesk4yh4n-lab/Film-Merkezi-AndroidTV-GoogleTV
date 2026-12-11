@@ -1,0 +1,17 @@
+<resources>
+    <string name="live_repository_package_count">%1$d IPTV paketi</string>
+    <item type="id" name="tv_nav_live_tv" />
+    <string name="live_tv">Canlı TV</string>
+    <string name="live_back">Geri</string>
+    <string name="live_retry">Yeniden dene</string>
+    <string name="live_loading">Yükleniyor…</string>
+    <string name="live_empty">Canlı TV eklentisi bulunamadı. Güncelleme Merkezi’nden bir IPTV paketi yükleyin.</string>
+    <string name="live_all">Tüm kanallar</string>
+    <string name="live_favourites">Favoriler</string>
+    <string name="live_other">Diğer kanallar</string>
+    <string name="live_count">%1$s · %2$d kanal · OK basılı tut: Favori</string>
+    <string name="live_no_browser">Bu yayın sayfasını açabilecek tarayıcı yok.</string>
+    <string name="live_web_suffix"> · Tarayıcı</string>
+    <string name="live_not_allowed">Bu yayın adresi imzalı ağ izinlerinde bulunmuyor.</string>
+    <string name="live_failed">Canlı yayın açılamadı.</string>
+</resources>

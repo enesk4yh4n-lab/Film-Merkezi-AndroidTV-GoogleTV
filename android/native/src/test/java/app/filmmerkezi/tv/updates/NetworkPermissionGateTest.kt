@@ -8,6 +8,38 @@ import org.junit.Test
 import java.io.IOException
 
 class NetworkPermissionGateTest {
+    @Test fun liveClientUsesOnlyItsOwnPolicy() {
+        val previous=NetworkPermissionGate.checker
+        try {
+            NetworkPermissionGate.checker={url,_->url.startsWith("https://catalog.example.com/")}
+            val http=NetworkPermissionGate.client(OkHttpClient(),"media"){it.startsWith("https://live.example.com/")}
+                .newBuilder().addInterceptor{chain->
+                    Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                        .code(200).message("fixture").body("ok".toResponseBody()).build()
+                }.build()
+            http.newCall(Request.Builder().url("https://live.example.com/master.m3u8").build())
+                .execute().use{assertEquals(200,it.code)}
+            assertThrows(IOException::class.java){
+                http.newCall(Request.Builder().url("https://catalog.example.com/segment.ts").build()).execute()
+            }
+            assertFalse(NetworkPermissionGate.allows("https://live.example.com/master.m3u8","media"))
+        }finally{NetworkPermissionGate.checker=previous}
+    }
+
+    @Test fun playlistFragmentsAreRemovedBeforeCheckingTheActualHttpTarget() {
+        val previous=NetworkPermissionGate.checker
+        val checked=mutableListOf<String>()
+        try {
+            NetworkPermissionGate.checker={url,use->checked+=url;use=="playback"&&url=="https://vod3.cf.dmcdn.net/video/manifest.m3u8"}
+            val http=NetworkPermissionGate.client(OkHttpClient(),"playback").newBuilder().addInterceptor{chain->
+                assertNull(chain.request().url.fragment)
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture").body("ok".toResponseBody()).build()
+            }.build()
+            http.newCall(Request.Builder().url("https://vod3.cf.dmcdn.net/video/manifest.m3u8#cell=cf3").build()).execute().use{assertEquals(200,it.code)}
+            assertEquals("https://vod3.cf.dmcdn.net/video/manifest.m3u8",checked.first())
+            assertThrows(IOException::class.java){http.newCall(Request.Builder().url("https://other.example/video/manifest.m3u8#cell=cf3").build()).execute()}
+        }finally{NetworkPermissionGate.checker=previous}
+    }
     @Test fun sourceCookieDoesNotLeakToAnotherPlaylistHost() {
         val previous=NetworkPermissionGate.checker
         try {

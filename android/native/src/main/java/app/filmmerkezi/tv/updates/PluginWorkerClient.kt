@@ -29,7 +29,11 @@ class PluginWorkerClient(private val context:Context,private val manager:Distrib
         health.withLock{
             if(manager.store.snapshot().optBoolean("bootPending")){
                 try{val all=manager.store.snapshot().getJSONObject("packages");for(key in all.keys()){
-                    val m=UpdateProtocol.module(all.getJSONObject(key).getString("manifest").toByteArray());val spec=m.site?:Sites.known.firstOrNull()?.let(PluginWire::site)?:JSONObject().put("id","probe").put("name","Probe").put("base","https://example.com")
+                    val entry=all.getJSONObject(key)
+                    if(!entry.optBoolean("enabled",true))continue
+                    val m=UpdateProtocol.module(entry.getString("manifest").toByteArray())
+                    if(m.type=="iptv"){LiveChannels.verified(manager,m,key);continue}
+                    val spec=m.site?:Sites.known.firstOrNull()?.let(PluginWire::site)?:JSONObject().put("id","probe").put("name","Probe").put("base","https://example.com")
                     request(key,"describe",JSONObject().put("site",spec),10000)
                 };PackageInstaller(manager).accept()}
                 catch(e:CancellationException){throw e}
