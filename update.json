@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packageName": "app.filmmerkezi.tv",
-  "versionCode": 48,
-  "versionName": "0.13.9",
+  "versionCode": 54,
+  "versionName": "0.13.10",
   "minSdk": 23,
-  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.9/Film-Merkezi-Android-TV-0.13.9.apk",
-  "size": 7629370,
-  "sha256": "7696cdde90a94fe7af2ddeae76293a082f359864342f5fcdd02aa2fe2ebddc51",
+  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.10/Film-Merkezi-Android-TV-0.13.10.apk",
+  "size": 7678578,
+  "sha256": "7a9569203b0b11593d37d88f4d203a1c3833cb1b1771e370520cb52d6caa9061",
   "certificateSha256": "73753d46c206a8f651067541b12f5e038a5d207cca4bee21f8f984a27ed197ed",
-  "notes": "- P004 ve P009 katalog yolları güncellendi.\n- P009 ve P012 erişim başlıkları düzeltildi; P012 bölüm eşleştirmesi iyileştirildi.\n- P004, P009 ve P012 eklentilerini Güncelleme Merkezi'nden güncelleyin."
+  "notes": "- Canlı TV sekmesi ve ayrı IPTV deposu eklendi.\n- Site eklentileri bağımsız paket altyapısına geçirildi. P024 ve P025 kataloğa eklendi.\n- Dizi arşivleri, çok parçalı oynatma ve kaynak uyumluluğu iyileştirildi.\n- APK’yı kurduktan sonra Güncelleme Merkezi’nden eklenti deponuzu yenileyin."
 }
