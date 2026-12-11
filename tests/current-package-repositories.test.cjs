@@ -7,10 +7,11 @@ const path = require('node:path');
 const test = require('node:test');
 
 const root = path.resolve(process.env.FM_ADDONS_DIR || path.join(__dirname, '../../Android-Eklentiler'));
+const iptvRoot = path.resolve(process.env.FM_IPTV_DIR || path.join(__dirname, '../../Android-Eklentiler-IPTV'));
 const indexName = 'filmmerkezi-android-repository.json';
-const read = (dir, relative) => fs.readFileSync(path.join(root, dir, relative));
+const read = (dir, relative) => fs.readFileSync(path.join(dir, relative));
 const digest = data => crypto.createHash('sha256').update(data).digest('hex');
-const legacy = JSON.parse(read('', indexName));
+const legacy = JSON.parse(read(root, indexName));
 const publicKey = crypto.createPublicKey({
   key: Buffer.from(legacy.publicKey, 'base64'), type: 'spki', format: 'der',
 });
@@ -47,8 +48,8 @@ function checkPackages(dir, runtime, allowedTypes) {
 }
 
 test('v3 keeps the signed publisher and existing site codes during migration', () => {
-  signed('', indexName);
-  const { index, modules } = checkPackages('v3', 'kotlin-dex-v3', ['site', 'resolver']);
+  signed(root, indexName);
+  const { index, modules } = checkPackages(path.join(root, 'v3'), 'kotlin-dex-v3', ['site', 'resolver']);
   assert.equal(index.id, legacy.id);
   assert(index.revision >= legacy.revision);
   const ids = new Set(modules.filter(m => m.type === 'site').map(m => m.id));
@@ -58,9 +59,11 @@ test('v3 keeps the signed publisher and existing site codes during migration', (
 });
 
 test('IPTV uses a separate signed index and data-only package', () => {
-  const { index, modules } = checkPackages('iptv', 'iptv-m3u-v1', ['iptv']);
+  const { index, modules } = checkPackages(iptvRoot, 'iptv-m3u-v1', ['iptv']);
   assert.notEqual(index.id, legacy.id);
+  assert.equal(index.id, 'film-merkezi-iptv');
   assert.equal(index.schemaVersion, 1);
+  assert(modules.every(m => m.minAppVersionCode >= 54));
   assert(modules.some(m => m.id === 'iptv001'));
   for (const module of modules) {
     assert(/^iptv[0-9]{3}$/.test(module.id));

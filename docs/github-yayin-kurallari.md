@@ -1,6 +1,6 @@
 # Film Merkezi Android GitHub yayın kuralları
 
-Bu kurallar ana Android TV / Google TV uygulama deposu ve Android eklenti deposu için geçerlidir.
+Bu kurallar Android TV / Google TV uygulama deposunu, site eklenti deposunu ve ayrı IPTV deposunu kapsar.
 
 ## Herkese açık metinler
 
@@ -24,7 +24,7 @@ Herkese açık metinlerde eklentiler P/R koduyla anılır. Alan adı, kaynak URL
 - Push, dosya yükleme, Release, PR ve depo ayarı için ilgili kapsama açık kullanıcı onayı alınır. README veya mevcut Release açıklamasını düzenleme onayı yalnız belirtilen metni kapsar. Yerel geliştirme, paket hazırlama ve salt okunur kontrol yapılabilir.
 - Resmî sürüm numarası onaydan sonra seçilir. Önce son yayımlanmış imzalı bildirim veya indeks doğrulanır. QA çıktısı konu adıyla tutulur, gerekiyorsa ayrı test yayıncısı ve test sürüm etiketi kullanılır.
 - Uygulama APK’sı, ana deponun Release bölümünde yayımlanır. Uygulama içi güncelleme ana deponun kökündeki `update.json` ve `update.sig` üzerinden görünür. APK imzası doğrulanır ve mevcut kurulumlarla uyumlu kalıcı sertifika korunur.
-- Eklenti paketi ve manifesti eklenti deposunda, eşleşen `filmmerkezi-android-repository.json` ve `filmmerkezi-android-repository.sig` ile yayımlanır. P/R kodları ve sağlayıcı kimliği korunur. Minimum APK sürümü, paketin doğrulanmış gereksinimine göre belirlenir.
+- Eklenti paketi ve manifesti eklenti deposunda, eşleşen `filmmerkezi-android-repository.json` ve `filmmerkezi-android-repository.sig` ile yayımlanır. P/R kodları ve sağlayıcı kimliği korunur. Minimum APK sürümü, paketin doğrulanmış gereksinimine göre belirlenir. IPTV SDK’sı ve `iptvNNN` paketleri ayrı IPTV deposunda yayımlanır.
 - Yayımlanmış APK ve eklenti dosyaları sabittir. Düzeltme yeni sürümle, indeks değişikliği yeni revizyonla gelir. İmzalı JSON’un özgün baytları korunur. Üretim imzası, özet, ağ izni, bağımlılık ve geri dönüş denetimleri yayın öncesinde doğrulanır.
 
 Teknik dağıtım adımları için [APK güncelleme kılavuzu](android-app-updates.md) ve [eklenti SDK sözleşmesi](android-plugin-sdk.md).

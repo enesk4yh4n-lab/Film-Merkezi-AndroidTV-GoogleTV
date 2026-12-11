@@ -16,6 +16,7 @@ jobs:
     timeout-minutes: 30
     env:
       FM_ADDONS_DIR: ${{ github.workspace }}/addons
+      FM_IPTV_DIR: ${{ github.workspace }}/iptv
     defaults:
       run:
         working-directory: host
@@ -30,6 +31,12 @@ jobs:
           ref: a772a169ce9fedaaf70e238e85d8b7c248d2d4ca # matching published Android add-ons
           persist-credentials: false
           path: addons
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV-Eklentiler-IPTV
+          ref: 5ba83af7dae8ce9571dee78b8c6055e76d7b1365
+          persist-credentials: false
+          path: iptv
       - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165 # v5.0.0
         with:
           distribution: temurin

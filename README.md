@@ -32,14 +32,14 @@ Güncelleme Merkezi yeni APK ve eklentileri gösterir. APK kurulumu Android’in
 
 ## Canlı TV
 
-Film Merkezi 0.13.10 veya üzerini kurun. **Güncelleme Merkezi → Adresle depo ekle** bölümünden [imzalı IPTV depo adresini](https://raw.githubusercontent.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV-Eklentiler/main/iptv/filmmerkezi-android-repository.json) ekleyin. `iptv001` paketini yükledikten sonra **Canlı TV** sekmesini açın.
+Film Merkezi 0.13.10 veya üzerini kurun. **Güncelleme Merkezi → Adresle depo ekle** bölümünden [imzalı IPTV depo adresini](https://raw.githubusercontent.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV-Eklentiler-IPTV/main/filmmerkezi-android-repository.json) ekleyin. `iptv001` paketini yükledikten sonra **Canlı TV** sekmesini açın.
 
 ## Geliştirme
 
 Native Kotlin, Leanback ve Media3 kullanılır. Derleme için JDK 25, Android SDK platform 37 ve Build Tools 36.1.0 gerekir. Eklenti kaynakları komşu `Android-Eklentiler` dizininden veya `FM_ADDONS_DIR` üzerinden bulunur.
 
 - [Eklenti SDK’sı](docs/android-plugin-sdk.md)
-- [Ayrı IPTV SDK’sı](iptv-sdk/README.md)
+- [Ayrı IPTV SDK’sı](https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV-Eklentiler-IPTV/blob/main/iptv-sdk/README.md)
 - [Katalog ve içerik birleştirme kuralları](docs/eklenti-veri-ve-birlestirme-kurallari.md)
 - [APK güncelleme kılavuzu](docs/android-app-updates.md)
 - [GitHub yayın kuralları](docs/github-yayin-kurallari.md)
