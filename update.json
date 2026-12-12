@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packageName": "app.filmmerkezi.tv",
-  "versionCode": 55,
-  "versionName": "0.13.11",
+  "versionCode": 56,
+  "versionName": "0.13.12",
   "minSdk": 23,
-  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.11/Film-Merkezi-Android-TV-0.13.11.apk",
-  "size": 7821938,
-  "sha256": "9ee89063f4dcd0e2d1a6a4a51ffa307ace31edce4b9849985168533f2bf71c5c",
+  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.12/Film-Merkezi-Android-TV-0.13.12.apk",
+  "size": 7858859,
+  "sha256": "c33a62f15cc1c47d69dddf2e906550cbeba13c5c9517d55ce36a1e384dd01aff",
   "certificateSha256": "73753d46c206a8f651067541b12f5e038a5d207cca4bee21f8f984a27ed197ed",
-  "notes": "- CANLI ekranında kanallar, kategoriler ve yayın önizlemesi aynı ekranda. Sıralama ve yenileme kanal listesinin başlığında.\n- M3U/M3U8 listeleri dosyadan, adresten veya GitHub aramasından eklenebilir. GitHub sonuçları listenin altında genişler.\n- Xtream Codes hesapları ve yayın rehberi desteği eklendi. Büyük kanal listeleri kategorilere göre önbelleğe alınır."
+  "notes": "- Üst çubuğa, Seçenekler menüsüne ve Hakkında ekranına Destek Ol eklendi.\n- Uygulama ve oynatıcı çıkış pencerelerinde destek QR kodu gösteriliyor."
 }
