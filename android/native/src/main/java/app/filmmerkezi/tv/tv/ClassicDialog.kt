@@ -58,7 +58,8 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
         val heading=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
         heading.addView(ClassicUi.text(activity,spec.title,20f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
         heading.addView(backButton,LinearLayout.LayoutParams(u(58),u(30)))
-        root.addView(heading)
+        if (spec.title.isNotBlank() || spec.header == null) root.addView(heading)
+        spec.header?.let { root.addView(it, LinearLayout.LayoutParams(-1, -2)) }
         if(spec.message.isNotBlank()||spec.onInlineChoice!=null){
             summary.visibility=if(spec.message.isBlank())View.GONE else View.VISIBLE
             root.addView(summary,LinearLayout.LayoutParams(-1,-2).apply{topMargin=u(12);bottomMargin=u(10)})
@@ -173,6 +174,7 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
     }
     class Builder(internal val activity:Activity){
         internal var title="";internal var message="";internal var content:View?=null
+        internal var header: View? = null
         internal var touch=false
         internal var itemMaxLines=1
         internal var initialChoice:Int?=null
@@ -187,6 +189,7 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
         fun setTitle(id:Int)=setTitle(activity.getString(id))
         fun setMessage(value:String)=apply{message=value}
         fun setMessage(id:Int)=setMessage(activity.getString(id))
+        fun header(value: View) = apply { header = value }
         fun setView(value:View)=apply{content=value}
         fun touchFriendly()=apply{touch=true}
         fun setItems(values:Array<String>,choose:(ClassicDialog,Int)->Unit)=apply{items=values.toList();onChoice=choose}

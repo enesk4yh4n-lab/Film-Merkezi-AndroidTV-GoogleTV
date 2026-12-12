@@ -1,0 +1,8 @@
+<resources>
+    <item type="id" name="tv_support" />
+    <string name="support_action">Destek Ol</string>
+    <string name="support_project">Film Merkezi’ne destek ol</string>
+    <string name="support_coffee">Bir kahve ısmarla</string>
+    <string name="support_scan">Film Merkezi’ne destek olmak için telefonunuzla okutun.</string>
+    <string name="support_qr_description">Film Merkezi destek sayfasının QR kodu</string>
+</resources>

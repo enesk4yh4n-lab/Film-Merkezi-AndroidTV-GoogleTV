@@ -135,9 +135,9 @@ class TvActivity:FragmentActivity() {
     private var dialog:ClassicDialog?=null
     private var classicOverlay:ClassicOverlay?=null
     private val searchTabs=linkedMapOf<SearchType,Button>()
-    private fun overlay(title:String,side:Boolean=false,origin:View?=currentFocus,back:()->Unit={}):ClassicOverlay {
+    private fun overlay(title:String,side:Boolean=false,origin:View?=currentFocus,header:View?=null,back:()->Unit={}):ClassicOverlay {
         classicOverlay?.close()
-        return ClassicOverlay(this,title,side,origin,back).also{window->classicOverlay=window;window.onClosed={if(classicOverlay===window)classicOverlay=null}}
+        return ClassicOverlay(this,title,side,origin,back,header).also{window->classicOverlay=window;window.onClosed={if(classicOverlay===window)classicOverlay=null}}
     }
     private lateinit var playerPreferences:PlayerPreferences
     private lateinit var catalogPreferences:CatalogPreferences
@@ -335,7 +335,7 @@ class TvActivity:FragmentActivity() {
         val shell=reuse?:ClassicUi.shell(this,style.first,
             {screen->!(screen==TvScreen.MOVIES&&!supports(ContentKind.MOVIE)||screen==TvScreen.SERIES&&!supports(ContentKind.SERIES))},
             {screen->if(current.screen!=screen)navigate(TvNav(screen,history=screen==TvScreen.HISTORY))},
-            ::submitSearch,::recentSearches,::chooseSite,{showSettings()}){
+            ::submitSearch,::recentSearches,::chooseSite,{showSettings()},{dialog=SupportQr.dialog(this)}){
                 if(queryView?.hasFocus()==true)(navigation[current.screen]?:navigation[TvScreen.HOME])?.requestFocus()else focusAboveContent()
             }.also{catalogShell=it;shellStyle=style;shellScope=layoutScope}
         shell.select(current.screen,current.query)
@@ -1660,7 +1660,7 @@ class TvActivity:FragmentActivity() {
         drawExit()
     }
     private fun drawExit(message:String=""){
-        val window=overlay(getString(R.string.ux_exit_title),back={resumeExit(false)})
+        val window=overlay(getString(R.string.ux_exit_title),header=SupportQr.content(this),back={resumeExit(false)})
         window.canDismiss={!finishBusy}
         window.update(emptyList(),listOf(
             ClassicAction("continue",getString(R.string.ux_continue)){resumeExit(true)},
@@ -1803,7 +1803,7 @@ class TvActivity:FragmentActivity() {
         val nav=navigation.values.toList()
         val chips=searchTabs.values.toList()
         val query=queryView
-        val header=listOfNotNull(query,findViewById<View>(R.id.tv_search_submit),findViewById(R.id.classic_search_clear),findViewById(R.id.classic_search_recent),findViewById(R.id.tv_nav_about))
+        val header=listOfNotNull(query,findViewById<View>(R.id.tv_search_submit),findViewById(R.id.classic_search_clear),findViewById(R.id.classic_search_recent),findViewById(R.id.tv_support),findViewById(R.id.tv_nav_about))
         val sites=findViewById<View>(R.id.tv_site_picker)
         val responses=body.findViewWithTag<View>("catalog:responses")?.takeIf{it.isShown}
         val filters=findViewById<View>(R.id.classic_filter)?.takeIf{it.isShown}
@@ -2083,7 +2083,7 @@ class TvActivity:FragmentActivity() {
     }
     private fun askAppExit(){
         if(!settings.value.exitConfirmation){finish();return}
-        dialog=ClassicDialog.Builder(this).setMessage(R.string.tv_exit_message).setPositiveButton(R.string.tv_exit){_,_->finish()}
+        dialog=ClassicDialog.Builder(this).header(SupportQr.content(this)).setMessage(R.string.tv_exit_message).setPositiveButton(R.string.tv_exit){_,_->finish()}
             .setNegativeButton(R.string.tv_cancel,null).create().also{it.setOnDismissListener{navigation[TvScreen.HOME]?.requestFocus()};it.show()}
     }
     override fun onKeyDown(key:Int,event:KeyEvent):Boolean {

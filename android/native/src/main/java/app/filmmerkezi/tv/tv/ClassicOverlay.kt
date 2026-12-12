@@ -16,7 +16,7 @@ internal data class ClassicAction(val key:String,val title:String,val enabled:Bo
 
 /** Custom native window; the underlying video surface and its player are never replaced. */
 internal class ClassicOverlay(private val activity:Activity,title:String,private val side:Boolean=false,
-    private val origin:View?=null,private val back:()->Unit={},private val media:(KeyEvent)->Boolean={false}):AutoCloseable {
+    private val origin:View?=null,private val back:()->Unit={},private val header:View?=null,private val media:(KeyEvent)->Boolean={false}):AutoCloseable {
     var canDismiss:()->Boolean={true}
     private val dialog=object:Dialog(activity){
         override fun dispatchKeyEvent(event:KeyEvent):Boolean {
@@ -61,9 +61,16 @@ internal class ClassicOverlay(private val activity:Activity,title:String,private
     val showing get()=dialog.isShowing
     init {
         val top=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
-        top.addView(ClassicUi.text(activity,title,20f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
+        val heading = ClassicUi.text(activity, title, 20f, bold = true)
+        if (header == null) top.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
+        else top.addView(View(activity), LinearLayout.LayoutParams(0, 0, 1f))
         top.addView(backButton,LinearLayout.LayoutParams(u(58),u(30)))
-        root.addView(top);root.addView(status,LinearLayout.LayoutParams(-1,-2).apply{topMargin=u(8);bottomMargin=u(8)})
+        root.addView(top)
+        header?.let {
+            root.addView(it)
+            root.addView(heading, LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(14) })
+        }
+        root.addView(status,LinearLayout.LayoutParams(-1,-2).apply{topMargin=u(8);bottomMargin=u(8)})
         list.adapter=adapter;root.addView(list,LinearLayout.LayoutParams(-1,0,1f));root.addView(footer,LinearLayout.LayoutParams(-1,-2))
         root.addView(ClassicUi.text(activity,activity.getString(R.string.ux_panel_hint),10f,ClassicUi.muted).apply{tag="classic-panel:hint"},LinearLayout.LayoutParams(-1,-2).apply{topMargin=u(10)})
         dialog.setContentView(root);dialog.setCanceledOnTouchOutside(false)

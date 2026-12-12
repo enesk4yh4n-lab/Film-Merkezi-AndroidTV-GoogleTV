@@ -1,0 +1,7 @@
+<resources>
+    <string name="support_action">Support</string>
+    <string name="support_project">Support Film Merkezi</string>
+    <string name="support_coffee">Buy me a coffee</string>
+    <string name="support_scan">Scan with your phone to support Film Merkezi.</string>
+    <string name="support_qr_description">QR code for the Film Merkezi support page</string>
+</resources>

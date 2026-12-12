@@ -50,7 +50,7 @@ internal object ClassicUi {
         }
     }
     fun shell(c:Context,siteName:String,allowed:(TvScreen)->Boolean,
-        navigate:(TvScreen)->Unit,search:(String)->Unit,recent:()->Unit,sites:()->Unit,options:()->Unit,down:()->Unit):Shell {
+        navigate:(TvScreen)->Unit,search:(String)->Unit,recent:()->Unit,sites:()->Unit,options:()->Unit,support:()->Unit,down:()->Unit):Shell {
         val root=FrameLayout(c).apply{setBackgroundColor(header)}
         fun put(v:View,x:Float,y:Float,w:Float,h:Float){root.addView(v,FrameLayout.LayoutParams(u(c,w),u(c,h)).apply{leftMargin=u(c,x);topMargin=u(c,y)})}
         put(ImageView(c).apply{setImageResource(R.drawable.classic_logo);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription=c.getString(R.string.native_app_name)},36f,13f,34f,34f)
@@ -70,6 +70,7 @@ internal object ClassicUi {
         put(button(c,"×",R.id.classic_search_clear){input.setText("");input.requestFocus()}.apply{setPadding(0,0,0,0)},625f,12f,30f,34f)
         put(button(c,"↺",R.id.classic_search_recent){recent()}.apply{setPadding(0,0,0,0)},655f,12f,30f,34f)
         put(button(c,c.getString(R.string.classic_options),R.id.tv_nav_about){options()}.apply{setPadding(u(c,4f),0,u(c,4f),0)},846f,14f,78f,26f)
+        put(button(c,c.getString(R.string.support_action),R.id.tv_support){support()}.apply{setPadding(0,0,0,0)},749f,14f,90f,26f)
         put(button(c,c.getString(R.string.classic_site_name,siteName),R.id.tv_site_picker){sites()}.apply{
             setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,8f).toFloat());setPadding(0,0,0,0)
         },841f,45f,92f,20f)

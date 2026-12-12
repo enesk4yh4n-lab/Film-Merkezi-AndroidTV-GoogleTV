@@ -52,7 +52,7 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
         top.addView(ClassicUi.text(c,s(R.string.native_app_name)+"  v"+version+"  ·  "+s(R.string.settings_title),22f,bold=true),LayoutParams(0,u(48f),1f).apply{marginStart=u(10f)})
         val back=ClassicUi.button(c,s(R.string.tv_back)){back()}.apply{tag="settings:back"};backButton=back;top.addView(back,LayoutParams(u(80f),u(34f)));addView(top)
         val content=LinearLayout(c);val categories=LinearLayout(c).apply{orientation=VERTICAL;setPadding(0,u(10f),u(14f),0)}
-        val names=listOf("general" to R.string.settings_general,"catalog" to R.string.settings_catalog,"playback" to R.string.settings_playback,"video" to R.string.settings_video,"audio" to R.string.settings_audio,"iptv" to R.string.iptv_settings,"updates" to R.string.updates_title,"remote" to R.string.settings_remote,"storage" to R.string.settings_storage,"about" to R.string.settings_about)
+        val names=listOf("general" to R.string.settings_general,"catalog" to R.string.settings_catalog,"playback" to R.string.settings_playback,"video" to R.string.settings_video,"audio" to R.string.settings_audio,"iptv" to R.string.iptv_settings,"updates" to R.string.updates_title,"remote" to R.string.settings_remote,"storage" to R.string.settings_storage,"about" to R.string.settings_about,"support" to R.string.support_action)
         names.forEach{(key,label)->val b=ClassicUi.button(c,s(label)){select(key,true)};b.tag="settings-category:$key";b.maxLines=2;b.gravity=Gravity.START or Gravity.CENTER_VERTICAL
             b.setOnFocusChangeListener{_,has->if(has)select(key,false)}
             b.setOnKeyListener{_,code,e->if(e.action!=KeyEvent.ACTION_DOWN)false else if(pendingOption?.first==category&&(code==KeyEvent.KEYCODE_DPAD_UP||code==KeyEvent.KEYCODE_DPAD_DOWN)){
@@ -159,7 +159,11 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
                 row("site-management",R.string.site_manager_title,help=s(R.string.site_manager_help)){manageSites()}
                 v.installedSites().forEach{site->val id=site.id;rows.add(Row("site:$id",catalogPluginCode(id),context.getString(R.string.settings_site_state,on(id !in v.disabledCatalog),on(v.sourceAllowed(id)))){site(id)})}
             }
+            "support" -> {
+                row("support", R.string.support_project) { dialog = SupportQr.dialog(activity) }
+            }
             "about"->{
+                row("support", R.string.support_project) { dialog = SupportQr.dialog(activity) }
                 row("transfer",R.string.transfer_title,help=s(R.string.transfer_help)){(activity as TvActivity).openDataTransfer()}
                 row("about",R.string.settings_licenses){information(R.string.settings_licenses){maintenance.licenses()}}
                 row("device",R.string.settings_device,android.os.Build.MODEL+" · API "+android.os.Build.VERSION.SDK_INT){information(R.string.settings_device){maintenance.deviceInfo()}}
