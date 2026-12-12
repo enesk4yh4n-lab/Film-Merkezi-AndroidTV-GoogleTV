@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packageName": "app.filmmerkezi.tv",
-  "versionCode": 54,
-  "versionName": "0.13.10",
+  "versionCode": 55,
+  "versionName": "0.13.11",
   "minSdk": 23,
-  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.10/Film-Merkezi-Android-TV-0.13.10.apk",
-  "size": 7678578,
-  "sha256": "7a9569203b0b11593d37d88f4d203a1c3833cb1b1771e370520cb52d6caa9061",
+  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.11/Film-Merkezi-Android-TV-0.13.11.apk",
+  "size": 7821938,
+  "sha256": "9ee89063f4dcd0e2d1a6a4a51ffa307ace31edce4b9849985168533f2bf71c5c",
   "certificateSha256": "73753d46c206a8f651067541b12f5e038a5d207cca4bee21f8f984a27ed197ed",
-  "notes": "- Canlı TV sekmesi ve ayrı IPTV deposu eklendi.\n- Site eklentileri bağımsız paket altyapısına geçirildi. P024 ve P025 kataloğa eklendi.\n- Dizi arşivleri, çok parçalı oynatma ve kaynak uyumluluğu iyileştirildi.\n- APK’yı kurduktan sonra Güncelleme Merkezi’nden eklenti deponuzu yenileyin."
+  "notes": "- CANLI ekranında kanallar, kategoriler ve yayın önizlemesi aynı ekranda. Sıralama ve yenileme kanal listesinin başlığında.\n- M3U/M3U8 listeleri dosyadan, adresten veya GitHub aramasından eklenebilir. GitHub sonuçları listenin altında genişler.\n- Xtream Codes hesapları ve yayın rehberi desteği eklendi. Büyük kanal listeleri kategorilere göre önbelleğe alınır."
 }
