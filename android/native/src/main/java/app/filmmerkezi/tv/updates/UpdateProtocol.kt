@@ -39,7 +39,7 @@ object UpdateProtocol {
     private fun positive(o:JSONObject,k:String)=o.getLong(k).also{require(it in 1..Int.MAX_VALUE.toLong()){"Geçersiz $k"}}.toInt()
     data class Entry(val id:String,val version:String,val type:String,val name:String,val manifest:String,val hash:String,val minApp:Int)
     data class PolicyFile(val path:String,val hash:String,val size:Int,val revision:Long)
-    data class Index(val id:String,val name:String,val publicKey:String,val revision:Int,val packages:List<Entry>,val policy:PolicyFile?=null,val schema:Int=1)
+    data class Index(val id:String,val name:String,val publicKey:String,val revision:Int,val packages:List<Entry>,val policy:PolicyFile?=null,val schema:Int=1,val publicLiveMedia:Boolean=false)
     private fun schema(o:JSONObject):Int {
         val number=o.getInt("schemaVersion")
         if(o.getString("runtime")==IPTV_RUNTIME){
@@ -63,7 +63,11 @@ object UpdateProtocol {
         require(entries.map{it.id+"@"+it.version}.distinct().size==entries.size){"Depoda yinelenen sürüm"}
         val key=o.getString("publicKey");require(key.length in 300..1500);fingerprint(key)
         val policy=if(unified){val p=o.getJSONObject("networkPolicy");PolicyFile(path(p.getString("path")),hash(p.getString("sha256")),positive(p,"size"),p.getLong("revision")).also{require(it.path.endsWith(".json")&&it.size<=256*1024&&it.revision>0)}}else null
-        return Index(id(o.getString("id")),text(o.getString("name")),key,positive(o,"revision"),entries,policy,schema)
+        val publicLiveMedia = if (o.has("publicLiveMedia")) {
+            require(schema == STANDALONE_SDK || schema == IPTV_SCHEMA)
+            o.get("publicLiveMedia").let { require(it is Boolean); it }
+        } else false
+        return Index(id(o.getString("id")),text(o.getString("name")),key,positive(o,"revision"),entries,policy,schema,publicLiveMedia)
     }
     data class Dependency(val publisher:String,val id:String,val min:String,val max:String){fun accepts(v:String)=compare(v,min)>=0&&compare(v,max)<0}
     fun isInstallable(type:String)=type=="site"||type=="iptv"
@@ -91,6 +95,10 @@ object UpdateProtocol {
         val entry=if(type=="iptv"){require(!o.has("entryClass"));""}else o.getString("entryClass").also{require(it.matches(Regex("app\\.filmmerkezi\\.addon\\.[A-Za-z0-9_.$]+")))}
         val site=o.optJSONObject("site");require((type=="site")== (site!=null));site?.let{id(it.getString("id"));text(it.getString("name"));java.net.URI(it.getString("base")).let{u->require(u.scheme=="https"&&u.host!=null&&u.rawUserInfo==null&&u.port==-1&&(u.rawPath.isNullOrEmpty()||u.rawPath=="/"))}}
         site?.let{
+            if(it.has("liveChannels")){
+                require(standalone)
+                LiveChannels.siteChannels(it,pid,pid)
+            }
             if(it.has("episodeNumbering"))require(standalone&&it.getString("episodeNumbering") in setOf("seasoned","continuous","mixed"))
             app.filmmerkezi.tv.core.CatalogSection.fromManifest(it)
             if(it.optJSONObject("embeddedPlayback")?.optBoolean("commonNetwork",false)==true)require(unified){"Ortak oynatma izni SDK v2 gerektiriyor"}

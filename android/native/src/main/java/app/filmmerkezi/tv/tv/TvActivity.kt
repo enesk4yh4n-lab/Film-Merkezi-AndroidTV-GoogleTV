@@ -37,11 +37,12 @@ class TvActivity:FragmentActivity() {
     private lateinit var data:TvData
     private lateinit var settings:app.filmmerkezi.tv.settings.SettingsRepository
     private var settingsScreen:SettingsScreen?=null
+    private var liveTv: LiveTv? = null
     private var updateNotices:UpdateNoticeController?=null
     private var transferPanel:DataTransferPanel?=null
     internal fun openDataTransfer(){transferPanel=DataTransferPanel(this,scope,{::playback.isInitialized&&playback.active}).also{it.open()}}
     @Deprecated("Framework file picker bridge")
-    override fun onActivityResult(requestCode:Int,resultCode:Int,data:android.content.Intent?){if(transferPanel?.result(requestCode,resultCode,data)==true)return;super.onActivityResult(requestCode,resultCode,data)}
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:android.content.Intent?){if(settingsScreen?.iptvResult(requestCode,resultCode,data)==true||transferPanel?.result(requestCode,resultCode,data)==true)return;super.onActivityResult(requestCode,resultCode,data)}
     private var playbackOverrides=app.filmmerkezi.tv.settings.PlaybackOverrides()
     private var preferenceRevision=0
     private var adultBlocked=false
@@ -305,6 +306,7 @@ class TvActivity:FragmentActivity() {
         render(next)
     }
     private fun render(state:TvNav) {
+        liveTv?.dispose(); liveTv=null
         if(!playback.active)cancelSources()
         setupShowing=false;setupView?.dispose();setupView=null;suggestionJob?.cancel();cancelWork();applySeriesCatalog=null;classicOverlay?.close();dialog?.dismiss();dialog=null;homeDraw?.cancel();homeDraw=null;refreshHomeView=null;renderedCatalog=emptyList();searchTabs.clear()
         heroImage?.let{Posters.clear(it)};detailImage?.let{Posters.clear(it)};detailImage=null
@@ -338,6 +340,7 @@ class TvActivity:FragmentActivity() {
             }.also{catalogShell=it;shellStyle=style;shellScope=layoutScope}
         shell.select(current.screen,current.query)
         navigation.clear();navigation.putAll(shell.navigation);queryView=shell.query
+        navigation[TvScreen.LIVE_TV]?.isFocusableInTouchMode=false
         if(dataFactoryForTests==null){val update=app.filmmerkezi.tv.updates.DistributionManager.get(this).status.value;updateOptionsBadge(updateNotices?.hasUpdates==true||update.release!=null||update.moduleUpdates>0,shell.root)}
         if(reuse==null)ui.addView(shell.root,LinearLayout.LayoutParams(-1,dp(88)))
         body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(37),0,dp(37),0)}
@@ -372,7 +375,11 @@ class TvActivity:FragmentActivity() {
             TvScreen.FOLLOWING->showFollowing()
             TvScreen.LIVE_TV->{
                 statusPanel.visibility=View.GONE
-                showLiveTv(body,{firstContent=it}){openUpdate(app.filmmerkezi.tv.updates.UpdateRoute(app.filmmerkezi.tv.updates.UpdatePage.CATALOG))}
+                val live = LiveTv(this, host, { full -> ui.visibility = if (full) View.INVISIBLE else View.VISIBLE },
+                    {showSettings("iptv")})
+                liveTv = live
+                body.addView(live,LinearLayout.LayoutParams(-1,0,1f))
+                firstContent = live.firstEntry
             }
             TvScreen.SEARCH->search()
             TvScreen.LIBRARY,TvScreen.HISTORY->library()
@@ -813,6 +820,7 @@ class TvActivity:FragmentActivity() {
     private fun showSettings(category:String="general"){
         settingsScreen?.let{it.openCategory(category);return}
         catalogVisits.values.forEach{it.visible=false}
+        liveTv?.suspendScreen()
         dialog?.dismiss();classicOverlay?.close();cancelWork()
         val before=settings.value;val revision=Sites.revision;val savedFocus=focuses[current.screen];val wasPlaying=playback.player?.playWhenReady==true
         if(playback.active){playback.setPlaying(false);mediaButtons.controlsEnabled(false)}
@@ -1874,6 +1882,11 @@ class TvActivity:FragmentActivity() {
                 KeyEvent.KEYCODE_MEDIA_STOP,KeyEvent.KEYCODE_MEDIA_REWIND,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,KeyEvent.KEYCODE_MEDIA_NEXT,KeyEvent.KEYCODE_MEDIA_PREVIOUS))return true
             return super.dispatchKeyEvent(event)
         }
+        liveTv?.let { live ->
+            if(event.keyCode==KeyEvent.KEYCODE_MEDIA_STOP && event.action==KeyEvent.ACTION_DOWN && live.handleBack()) return true
+            if(live.revealControls(event)) return true
+            if(live.containsFocus()) return super.dispatchKeyEvent(event)
+        }
         // Open on release: the same Back key's UP must not immediately dismiss the new dialog.
         if(playback.active&&event.keyCode==KeyEvent.KEYCODE_BACK){if(event.action==KeyEvent.ACTION_UP)onBackPressed();return true}
         if(playback.active&&event.keyCode==KeyEvent.KEYCODE_MEDIA_STOP&&event.action==KeyEvent.ACTION_DOWN){onBackPressed();return true}
@@ -2054,6 +2067,7 @@ class TvActivity:FragmentActivity() {
     override fun onBackPressed(){
         settingsScreen?.let{it.back();return}
         if(classicOverlay?.showing==true){if(classicOverlay?.canDismiss?.invoke()==true){if(exitOpen)resumeExit(false)else if(pendingCheckpoint!=null)cancelEntry()else classicOverlay?.close()};return}
+        if(liveTv?.handleBack()==true)return
         if(playerControls?.handleBack()==true)return
         if(dialog?.isShowing==true){dialog?.dismiss();return}
         if(setupShowing){if(setupView?.back()==true)return;if(UiPreferences(this).configured)render(TvNav())else finish();return}
@@ -2098,7 +2112,7 @@ class TvActivity:FragmentActivity() {
         if(dataFactoryForTests==null&&distributionStartupReady)app.filmmerkezi.tv.updates.DistributionManager.get(this).foreground(playback.active||entryBusy||pendingCheckpoint!=null)
     }
     override fun onPause(){if(android.os.Build.VERSION.SDK_INT<=23){foreground=false;saveProgress();playback.suspendPlayback()};super.onPause()}
-    override fun onStop(){foreground=false;updateNotices?.hide();if(!finishBusy&&(pendingCheckpoint!=null||entryBusy))cancelEntry(false);cancelSources();nextCountdown?.cancel();nextEpisodeJob?.cancel();playerControls?.close();cancelWork();cancelCatalogLoads();firstPages.cancelActive();saveProgress();if(android.os.Build.VERSION.SDK_INT>=24)playback.suspendPlayback();super.onStop()}
+    override fun onStop(){liveTv?.suspendScreen();foreground=false;updateNotices?.hide();if(!finishBusy&&(pendingCheckpoint!=null||entryBusy))cancelEntry(false);cancelSources();nextCountdown?.cancel();nextEpisodeJob?.cancel();playerControls?.close();cancelWork();cancelCatalogLoads();firstPages.cancelActive();saveProgress();if(android.os.Build.VERSION.SDK_INT>=24)playback.suspendPlayback();super.onStop()}
     override fun onTrimMemory(level:Int){
         super.onTrimMemory(level)
         if(::services.isInitialized)Posters.trim(this,level)
@@ -2114,7 +2128,7 @@ class TvActivity:FragmentActivity() {
         if(current.screen!=TvScreen.HOME&&current.screen!=TvScreen.DETAIL)library=emptyList()
     }
     override fun onLowMemory(){super.onLowMemory();onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE)}
-    override fun onDestroy(){setupView?.dispose();subtitleAppearance?.close();settingsScreen?.dispose();classicOverlay?.close();neighbourJob?.cancel();cancelSources();cancelWork();nextEpisodeJob?.cancel();playerControls?.close();mediaButtons.close();dialog?.dismiss();saveProgress();playback.close();prioritizePlayback(false);heroImage?.let{Posters.clear(it)};scope.cancel();super.onDestroy()}
+    override fun onDestroy(){liveTv?.dispose();setupView?.dispose();subtitleAppearance?.close();settingsScreen?.dispose();classicOverlay?.close();neighbourJob?.cancel();cancelSources();cancelWork();nextEpisodeJob?.cancel();playerControls?.close();mediaButtons.close();dialog?.dismiss();saveProgress();playback.close();prioritizePlayback(false);heroImage?.let{Posters.clear(it)};scope.cancel();super.onDestroy()}
     override fun onSaveInstanceState(out:Bundle){
         out.putString("searchType",current.searchType.name);out.putInt("searchPage",current.searchPage)
         out.putBoolean("interfaceSetup",setupShowing)

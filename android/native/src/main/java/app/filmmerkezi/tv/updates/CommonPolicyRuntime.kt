@@ -60,15 +60,18 @@ internal object CommonPolicyRuntime {
         }
     }
 
-    fun iptvPolicy(state:JSONObject, repository:String):CommonNetworkPolicy {
+    fun iptvPolicy(state:JSONObject, repository:String)=livePolicy(state,repository,UpdateProtocol.IPTV_SCHEMA)
+    fun siteLivePolicy(state:JSONObject, repository:String)=livePolicy(state,repository,UpdateProtocol.STANDALONE_SDK)
+    private fun livePolicy(state:JSONObject, repository:String,schema:Int):CommonNetworkPolicy {
         val repo=state.getJSONObject("repositories").getJSONObject(repository)
         require(repo.optBoolean("enabled",true))
         val raw=repo.getString("index").toByteArray()
         UpdateProtocol.verify(raw,repo.getString("signature"),repo.getString("publicKey"))
         val index=UpdateProtocol.index(raw)
-        require(index.schema==UpdateProtocol.IPTV_SCHEMA)
+        require(index.schema==schema)
         val descriptor=requireNotNull(index.policy)
         require(repo.getJSONObject("networkPolicy").getString("hash")==descriptor.hash)
-        return policy(repo)
+        val network = policy(repo)
+        return if (index.publicLiveMedia) network.withPublicLiveMedia() else network
     }
 }

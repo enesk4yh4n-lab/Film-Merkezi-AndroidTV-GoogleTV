@@ -10,12 +10,14 @@ import java.security.Signature
 internal class CommonNetworkPolicy private constructor(
     val revision: Long,
     private val rules: List<Rule>,
+    val publicLiveMedia: Boolean = false,
 ) {
     enum class Use { SITE, IMAGE, PLAYER, SCRIPT, API, MEDIA, SUBTITLE }
     private data class Rule(val host: Regex, val uses: Set<Use>, val paths: Set<String>?)
     private val hostRules=java.util.concurrent.ConcurrentHashMap<String,List<Rule>>()
 
     fun allows(address: String, use: Use): Boolean = allowsAny(address,setOf(use))
+    internal fun withPublicLiveMedia() = CommonNetworkPolicy(revision, rules, true)
     internal fun allowsAny(address:String,uses:Set<Use>):Boolean {
         val url = address.toHttpUrlOrNull() ?: return false
         if (url.scheme != "https" || url.port != 443 || url.username.isNotEmpty() ||

@@ -39,12 +39,18 @@ class ProviderNetwork(context: Context,private val originPolicy:((HttpUrl)->Unit
     private val slots = Semaphore(2)
     private class CatalogTarget(val site:SiteSpec,val route:SectionRoute,val number:Int)
     val client: OkHttpClient = app.filmmerkezi.tv.NetworkPermissionGate.client(LegacyTls.configure(context.applicationContext, OkHttpClient.Builder()
+        .followSslRedirects(false)
         .connectionPool(sharedPool?:ConnectionPool(3,1,TimeUnit.MINUTES))
-        .addNetworkInterceptor{chain->try{originPolicy?.invoke(chain.request().url)}catch(e:Exception){throw IOException(e.message,e)};chain.proceed(chain.request())}
+        .addNetworkInterceptor{chain->
+            if (!providerTransportAllowed(chain.request().url)) throw IOException("HTTPS required")
+            try{originPolicy?.invoke(chain.request().url)}catch(e:Exception){throw IOException(e.message,e)}
+            chain.proceed(chain.request())
+        }
         .dns(object:Dns{override fun lookup(hostname:String)=Dns.SYSTEM.lookup(hostname).also{addresses->if(originPolicy!=null&&addresses.any{it.isAnyLocalAddress||it.isLoopbackAddress||it.isSiteLocalAddress||it.isLinkLocalAddress||it.isMulticastAddress||it.address.size==16&&(it.address[0].toInt()and 0xfe)==0xfc})throw IOException("Yerel ağ adresine paket isteği reddedildi")}})
         .connectTimeout(8,TimeUnit.SECONDS).readTimeout(12,TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val r=chain.request()
+            if (!providerTransportAllowed(r.url)) throw IOException("HTTPS required")
             chain.proceed(if(r.header("User-Agent")==null) r.newBuilder().header("User-Agent",SiteAddresses.userAgent(r.url)).build() else r)
         }.cookieJar(object: CookieJar {
             override fun saveFromResponse(url:HttpUrl, values:List<Cookie>) = synchronized(cookies) {
@@ -115,6 +121,9 @@ class ProviderNetwork(context: Context,private val originPolicy:((HttpUrl)->Unit
         }
     }
 }
+
+private fun providerTransportAllowed(url: HttpUrl): Boolean = url.isHttps ||
+    app.filmmerkezi.tv.BuildConfig.DEBUG && url.host in setOf("10.0.2.2", "127.0.0.1")
 
 fun publicUrl(value:String, base:String?=null):String? = runCatching {
     val clean=value.trim().replace("\\/","/")

@@ -69,7 +69,10 @@ class PluginWorkerService:Service() {
         if(m.unified)CommonPolicyRuntime.register(state,listOf(m))
         require(identity==repo.getString("fingerprint")+"/"+m.id&&m.hash==record.getString("artifact"));require(m.minSdk<=Build.VERSION.SDK_INT&&m.minApp<=app.filmmerkezi.tv.BuildConfig.VERSION_CODE)
         require(m.type!="iptv"){"IPTV paketi kod çalıştıramaz"}
-        require(operation=="describe"||operation=="resolve"&&m.unified||if(m.type=="site")operation in setOf("search","browse","detail","episodes","options","filtered","parseList","collections","trim")else operation=="resolve")
+        val liveOperation = operation in setOf("liveCatalog", "liveResolve")
+        require(if (liveOperation) m.standalone && m.type == "site" && m.site?.optBoolean("liveCatalog") == true
+            else operation=="describe"||operation=="resolve"&&m.unified||if(m.type=="site")operation in setOf("search","browse","detail","episodes","options","filtered","parseList","collections","trim")else operation=="resolve")
+        if (liveOperation) payload.put("site", m.site)
         payload.optJSONObject("site")?.let{v->Sites.updateMetadata(PluginWire.site(v))}
         val file=File(store.directory,"objects/${m.hash}.jar");require(file.exists()&&file.length()==m.size.toLong())
         val callerSite=payload.getJSONObject("site")
@@ -95,7 +98,25 @@ class PluginWorkerService:Service() {
                 val custom=payload.optJSONObject("site")?.optString("base")?.let{runCatching{it.toHttpUrl().host}.getOrNull()}
                 require(u.host==custom||m.origins.any{origin->val pattern=origin.removePrefix("https://").replace(".","\\.").replace("*","[a-z0-9.-]+").replace("{n}","[0-9]{1,6}");Regex("^$pattern$").matches(u.host)}){"Paket ağ izni dışında: ${u.host}"}}
             override fun request(payload:String):String=try{runBlocking(callJob?:kotlin.coroutines.EmptyCoroutineContext){
-                val o=JSONObject(payload);allowed(o.getString("url"));allowed(o.optString("referer"));fun map(k:String)=o.optJSONObject(k)?.let{x->x.keys().asSequence().associateWith{x.getString(it)}}?:emptyMap()
+                val o=JSONObject(payload)
+                if (liveOperation && o.optBoolean("liveMedia") &&
+                    CommonPolicyRuntime.siteLivePolicy(state,record.getString("repo")).publicLiveMedia) {
+                    val url = requireNotNull(UserIptvNetwork.publicAddress(o.getString("url")))
+                    require(url.encodedPath.endsWith(".m3u8", ignoreCase = true))
+                    val referer = o.optString("referer")
+                    require(o.optString("method", "GET") == "GET" && !o.has("body") && !o.has("fields"))
+                    require(referer.trimEnd('/') == callerSite.getString("base").trimEnd('/'))
+                    val (bytes, finalUrl) = httpSlots.withPermit {
+                        UserIptvNetwork.fetchBytes(url, o.optInt("byteLimit", 512 * 1024).coerceIn(1, 512 * 1024),
+                            UserIptvNetwork.publicClient,
+                            ((o.optLong("timeoutMs", 8000).coerceIn(1000, 8000) + 999) / 1000), referer)
+                    }
+                    val playlist = bytes.toString(Charsets.UTF_8)
+                    require(playlist.trimStart('\uFEFF', ' ', '\r', '\n', '\t').startsWith("#EXTM3U"))
+                    return@runBlocking JSONObject().put("url", finalUrl.toString())
+                        .put("body", playlist).put("code", 200).put("headers", JSONObject()).toString()
+                }
+                allowed(o.getString("url"));allowed(o.optString("referer"));fun map(k:String)=o.optJSONObject(k)?.let{x->x.keys().asSequence().associateWith{x.getString(it)}}?:emptyMap()
                 map("headers").forEach{(k,v)->if(k.equals("Origin",true)||k.equals("Referer",true))allowed(v)}
                 val supplied=map("headers")
                 val headers=if(m.standalone||supplied.keys.any{it.equals("User-Agent",true)})supplied else supplied+("User-Agent" to app.filmmerkezi.tv.SiteHttpPolicy.forProvider(siteId))

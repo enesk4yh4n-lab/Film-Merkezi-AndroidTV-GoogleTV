@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.collect
 internal class SettingsScreen(c:android.app.Activity,private val scope:CoroutineScope,private val repository:SettingsRepository,
     private val close:()->Unit,private val maintenance:SettingsMaintenance,private val sleepState:()->Int={0},private val setSleep:(Int)->Unit={},initialCategory:String="general"):LinearLayout(c) {
     private val activity=c
+    private val iptv=IptvSettings(c,scope)
+    fun iptvResult(request:Int,result:Int,data:android.content.Intent?)=iptv.result(request,result,data)
     private val pin=AdultPinPrompt(c,scope)
     private data class Row(val key:String,val title:String,val value:String="",val help:String="",val action:()->Unit)
     private var category="general";private var dialog:ClassicDialog?=null
@@ -50,7 +52,7 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
         top.addView(ClassicUi.text(c,s(R.string.native_app_name)+"  v"+version+"  ·  "+s(R.string.settings_title),22f,bold=true),LayoutParams(0,u(48f),1f).apply{marginStart=u(10f)})
         val back=ClassicUi.button(c,s(R.string.tv_back)){back()}.apply{tag="settings:back"};backButton=back;top.addView(back,LayoutParams(u(80f),u(34f)));addView(top)
         val content=LinearLayout(c);val categories=LinearLayout(c).apply{orientation=VERTICAL;setPadding(0,u(10f),u(14f),0)}
-        val names=listOf("general" to R.string.settings_general,"catalog" to R.string.settings_catalog,"playback" to R.string.settings_playback,"video" to R.string.settings_video,"audio" to R.string.settings_audio,"updates" to R.string.updates_title,"remote" to R.string.settings_remote,"storage" to R.string.settings_storage,"about" to R.string.settings_about)
+        val names=listOf("general" to R.string.settings_general,"catalog" to R.string.settings_catalog,"playback" to R.string.settings_playback,"video" to R.string.settings_video,"audio" to R.string.settings_audio,"iptv" to R.string.iptv_settings,"updates" to R.string.updates_title,"remote" to R.string.settings_remote,"storage" to R.string.settings_storage,"about" to R.string.settings_about)
         names.forEach{(key,label)->val b=ClassicUi.button(c,s(label)){select(key,true)};b.tag="settings-category:$key";b.maxLines=2;b.gravity=Gravity.START or Gravity.CENTER_VERTICAL
             b.setOnFocusChangeListener{_,has->if(has)select(key,false)}
             b.setOnKeyListener{_,code,e->if(e.action!=KeyEvent.ACTION_DOWN)false else if(pendingOption?.first==category&&(code==KeyEvent.KEYCODE_DPAD_UP||code==KeyEvent.KEYCODE_DPAD_DOWN)){
@@ -117,6 +119,10 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
         val v=repository.value;val rows=mutableListOf<Row>()
         fun row(key:String,title:Int,value:String="",help:String="",action:()->Unit){rows.add(Row(key,s(title),value,help,action))}
         when(category){
+            "iptv"->{
+                row("iptv-lists",R.string.iptv_m3u_lists,help=s(R.string.iptv_m3u_lists_help)){iptv.open()}
+                row("iptv-xtream",R.string.iptv_xtream_accounts,help=s(R.string.iptv_xtream_accounts_help)){iptv.openXtream()}
+            }
             "general"->{
                 val screens=listOf("HOME","MOVIES","SERIES","DISCOVER","LIBRARY","HISTORY")
                 val labels=listOf(R.string.tv_home,R.string.tv_movies,R.string.tv_series,R.string.classic_discover,R.string.tv_my_list,R.string.tv_history).map(::s)
@@ -335,9 +341,9 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
             dialog=ClassicDialog.Builder(activity).setTitle(names.getValue(id)).setItems(arrayOf(s(R.string.settings_visibility),s(R.string.settings_up),s(R.string.settings_down))){_,action->update{old->if(action==0)old.copy(hiddenRows=if(id in old.hiddenRows)old.hiddenRows-id else old.hiddenRows+id)else{val list=old.rowOrder.toMutableList();val at=list.indexOf(id);java.util.Collections.swap(list,at,(at+if(action==1)-1 else 1).coerceIn(0,list.lastIndex));old.copy(rowOrder=list)}}}.setNegativeButton(R.string.tv_back,null).show()
         }.setNegativeButton(R.string.tv_back,null).show()
     }
-    fun back(){if(dialog?.isShowing==true){dialog?.dismiss();return};if(category=="updates"&&updates?.back()==true)return;dispose();close()}
+    fun back(){if(iptv.back())return;if(dialog?.isShowing==true){dialog?.dismiss();return};if(category=="updates"&&updates?.back()==true)return;dispose();close()}
     internal fun dialogForTest()=updates?.dialogForTest()?.takeIf{it.isShowing}?:dialog
-    fun dispose(){active=false;observer.cancel();registryObserver.cancel();updates?.dispose();task?.cancel();dialog?.dismiss();pin.close()}
+    fun dispose(){iptv.dispose();active=false;observer.cancel();registryObserver.cancel();updates?.dispose();task?.cancel();dialog?.dismiss();pin.close()}
     internal fun updateCenterForTest()=updates?.view
     fun openUpdate(route:app.filmmerkezi.tv.updates.UpdateRoute){select("updates",false);updates?.navigate(route);updates?.view?.focusContent()}
     private inner class Holder(val box:LinearLayout,val title:TextView,val value:TextView,val help:TextView):RecyclerView.ViewHolder(box)
