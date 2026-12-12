@@ -2,6 +2,14 @@
 
 Film Merkezi Klasik, TV kumandasıyla kullanılan Türkçe bir katalog ve oynatma uygulamasıdır. Ortak film ve dizi araması, Listem, izleme geçmişi, kaldığı yerden devam ve dizi takibi sunar.
 
+## Sürüm güncellemeleri
+
+### [0.13.11](https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/tag/v0.13.11)
+
+- CANLI ekranı yenilendi. Kategoriler, kanallar ve yayın önizlemesi aynı ekranda.
+- M3U/M3U8 listeleri dosyadan, adresten veya GitHub aramasından eklenebiliyor. Arama sonuçları liste açık kalırken genişliyor.
+- Xtream Codes ve yayın rehberi desteği eklendi. Büyük kanal listeleri kategori bazında önbelleğe alınıyor.
+
 ## TV’ye kurulum
 
 Film Merkezi Android TV ve Google TV’de çalışır. Android 6.0 (API 23) ve üzeri gerekir.
