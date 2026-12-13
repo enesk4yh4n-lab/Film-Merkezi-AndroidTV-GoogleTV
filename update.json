@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packageName": "app.filmmerkezi.tv",
-  "versionCode": 56,
-  "versionName": "0.13.12",
+  "versionCode": 57,
+  "versionName": "1.0.0",
   "minSdk": 23,
-  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v0.13.12/Film-Merkezi-Android-TV-0.13.12.apk",
-  "size": 7858859,
-  "sha256": "c33a62f15cc1c47d69dddf2e906550cbeba13c5c9517d55ce36a1e384dd01aff",
+  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v1.0.0/Film-Merkezi-Android-TV-1.0.0.apk",
+  "size": 7887531,
+  "sha256": "590b5e5e89ecd7d2ad2ce4694862fddd45e37df7a4d594a5394ed4a9b92f82aa",
   "certificateSha256": "73753d46c206a8f651067541b12f5e038a5d207cca4bee21f8f984a27ed197ed",
-  "notes": "- Üst çubuğa, Seçenekler menüsüne ve Hakkında ekranına Destek Ol eklendi.\n- Uygulama ve oynatıcı çıkış pencerelerinde destek QR kodu gösteriliyor."
+  "notes": "- Katalog daha az bellek kullanıyor ve ilk görünür rafa öncelik veriyor.\n- Katalog, oynatıcı ve Güncelleme Merkezi'nde kumanda odağı düzeltildi.\n- Eklenti kurulumu ve yeniden başlatma ekranı iyileştirildi.\n- IPTV araması ve liste ekleme yenilendi. Uygulama içi dosya tarayıcısı ve daha büyük canlı yayın listeleri destekleniyor.\n- Destek QR kodunun başlığı “Beğendiyseniz Destek olun” olarak güncellendi."
 }
