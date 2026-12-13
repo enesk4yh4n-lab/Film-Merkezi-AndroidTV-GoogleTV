@@ -30,7 +30,7 @@ internal class UpdateNoticeController(private val activity:Activity,parent:Corou
                 if(withContext(Dispatchers.IO){manager.pluginRestartState()!=PluginRestartState.READY}){installReady=false;continue}
                 manager.restartPromptShown=true
                 restartDialog=pluginRestartDialog(activity,restart={scope.launch{
-                    try{if(manager.applyPreparedPlugins())DistributionRestart.run(activity)}
+                    try{DistributionRestart.applyPlugins(activity,manager)}
                     catch(e:CancellationException){throw e}
                     catch(e:Exception){manager.restartPromptShown=false;manager.recordIssue(e);restartDialog=ClassicDialog.Builder(activity)
                         .setMessage(R.string.updates_operation_failed).setPositiveButton(android.R.string.ok,null).show()}

@@ -4,6 +4,14 @@ Film Merkezi Klasik, TV kumandasıyla kullanılan Türkçe bir katalog ve oynatm
 
 ## Sürüm güncellemeleri
 
+### [1.0.0](https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/tag/v1.0.0)
+
+- Katalog daha az bellek kullanıyor ve ilk görünür rafa öncelik veriyor.
+- Katalog, oynatıcı ve Güncelleme Merkezi'nde kumanda odağı düzeltildi.
+- Eklenti kurulumu ve yeniden başlatma ekranı iyileştirildi.
+- IPTV araması ve liste ekleme yenilendi. Uygulama içi dosya tarayıcısı ve daha büyük canlı yayın listeleri destekleniyor.
+- Destek QR kodunun başlığı “Beğendiyseniz Destek olun” olarak güncellendi.
+
 ### [0.13.12](https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/tag/v0.13.12)
 
 - Film Merkezi'ne uygulamanın üst çubuğundan, Seçenekler ve Hakkında ekranlarından destek olabilirsiniz.

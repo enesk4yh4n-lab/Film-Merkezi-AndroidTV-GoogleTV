@@ -75,7 +75,8 @@ internal class TvServices private constructor(context:Context):TvData {
     private val snapshots=CatalogSnapshots(java.io.File(context.filesDir,"catalog"),java.io.File(context.cacheDir,"catalog-pages-v1"))
     private val connectivity=context.getSystemService(android.net.ConnectivityManager::class.java)
     private val repository=CatalogRepository(network,works,{settings.value.catalog()},{settings.value.installedSites().map{it.id}.filter{it !in settings.value.disabledCatalog||settings.value.sourceAllowed(it)}.toSet()},snapshots,
-        networkAvailable={connectivity?.activeNetwork!=null})
+        networkAvailable={connectivity?.activeNetwork!=null},awaitProviderStartup=app.filmmerkezi.tv.updates.ModuleRuntime::awaitReady,
+        catalogDiagnostics=if(app.filmmerkezi.tv.BuildConfig.DEBUG){{message->android.util.Log.d("FilmMerkeziCatalog",message)}}else null)
     private val discovery=AlternativeDiscovery(repository,works){settings.value.installedSites().map{it.id}.filter{settings.value.sourceAllowed(it)}}
     private val pools=SourcePoolService(repository,works,discovery,{settings.value.sourceAllowed(it)},{settings.value.hideAdult})
     val resolver by lazy{SourceResolver(network)}

@@ -12,33 +12,56 @@ import java.util.zip.ZipFile
 class PackageInstaller(private val manager:DistributionManager) {
     companion object{private val mutex=Mutex()}
     data class Candidate(val repo:JSONObject,val manifest:UpdateProtocol.Module,val raw:ByteArray,val signature:String,val replaces:List<String> = emptyList()){val identity get()=repo.getString("fingerprint")+"/"+manifest.id}
-    private fun candidates()=manager.repositories().filter{it.optBoolean("enabled",true)}.flatMap{r->manager.index(r).packages.map{r to it}}
-    private suspend fun manifest(repo:JSONObject,e:UpdateProtocol.Entry):Candidate {
+    private data class IndexedEntry(val repo:JSONObject,val entry:UpdateProtocol.Entry,val schema:Int)
+    private suspend fun manifest(indexed:IndexedEntry):Candidate = coroutineScope {
+        val (repo,e,schema)=indexed
         val base=repo.getString("url").substringBeforeLast('/')+"/"
+        val signature=async{manager.transport.bytes(base+e.manifest.removeSuffix(".json")+".sig",2048)}
         val raw=manager.transport.bytes(base+e.manifest);require(UpdateProtocol.sha(raw)==e.hash){"Manifest özeti eşleşmiyor"}
-        val sig=manager.transport.bytes(base+e.manifest.removeSuffix(".json")+".sig",2048).toString(Charsets.US_ASCII)
+        val sig=signature.await().toString(Charsets.US_ASCII)
         UpdateProtocol.verify(raw,sig,repo.getString("publicKey"));val m=UpdateProtocol.module(raw)
-        val schema=manager.index(repo).schema
         require(schema==m.repositorySchema){"Paket ve depo SDK biçimi uyuşmuyor"}
         CommonPolicyRuntime.validate(repo,m)
         if(m.standalone)require(m.dependencies.all{it.publisher==repo.getString("fingerprint")}){"Yönetilen bileşen aynı yayıncıya ait olmalı"}
         require(m.id==e.id&&m.version==e.version&&m.type==e.type&&m.minApp==e.minApp){"Depo kaydı ve manifest uyuşmuyor"}
         require(m.minApp<=manager.installedCode&&m.minSdk<=Build.VERSION.SDK_INT){"Bu eklenti için daha yeni uygulama/Android gerekiyor"}
-        return Candidate(repo,m,raw,sig)
+        Candidate(repo,m,raw,sig)
     }
-    suspend fun plan(repoKey:String,pluginId:String):List<Candidate> {
-        val all=candidates();val cache=mutableMapOf<String,Candidate>();var steps=0
-        suspend fun read(p:Pair<JSONObject,UpdateProtocol.Entry>):Candidate {val key=p.first.getString("key")+"/"+p.second.id+"@"+p.second.version;return cache[key]?:manifest(p.first,p.second).also{cache[key]=it}}
-        val roots=all.filter{it.first.getString("key")==repoKey&&it.second.id==pluginId&&it.second.minApp<=manager.installedCode}.sortedWith{a,b->UpdateProtocol.compare(b.second.version,a.second.version)}
-        require(roots.isNotEmpty()){"Uyumlu paket yok; uygulamayı güncelleyin"}
-        val snapshot=manager.store.snapshot();val existing=snapshot.optJSONObject("pending")?:snapshot.getJSONObject("packages")
+    suspend fun plan(repoKey:String,pluginId:String):List<Candidate> =
+        planBatch(listOf(repoKey to pluginId),"Uyumlu bağımlılık takımı bulunamadı")
+
+    internal suspend fun planBatch(requests:List<Pair<String,String>>,conflictMessage:String):List<Candidate> {
+        val snapshot=manager.store.snapshot()
+        val repositories=snapshot.getJSONObject("repositories")
+        val all=repositories.keys().asSequence().map(repositories::getJSONObject).filter{it.optBoolean("enabled",true)}
+            .flatMap{repo->val index=manager.index(repo);index.packages.asSequence().map{IndexedEntry(repo,it,index.schema)}}.toList()
+        val existing=snapshot.optJSONObject("pending")?:snapshot.getJSONObject("packages")
+        val verified=mutableMapOf<IndexedEntry,Candidate>()
+        val combined=linkedMapOf<String,Candidate>()
+        for((repoKey,pluginId) in requests){
+            val root=all.filter{it.repo.getString("key")==repoKey&&it.entry.id==pluginId&&it.entry.minApp<=manager.installedCode}
+                .maxWithOrNull{a,b->UpdateProtocol.compare(a.entry.version,b.entry.version)}
+            requireNotNull(root){"Uyumlu paket yok; uygulamayı güncelleyin"}
+            val plan=planRoot(root,all,existing){item->verified[item]?:manifest(item).also{verified[item]=it}}
+            for(candidate in plan){
+                val previous=combined[candidate.identity]
+                require(previous==null||previous.manifest.version==candidate.manifest.version){conflictMessage}
+                combined[candidate.identity]=candidate
+            }
+        }
+        return combined.values.toList()
+    }
+
+    private suspend fun planRoot(rootEntry:IndexedEntry,all:List<IndexedEntry>,existing:JSONObject,
+        read:suspend (IndexedEntry)->Candidate):List<Candidate> {
+        var steps=0
         data class Need(val publisher:String,val id:String,val min:String,val max:String,val exact:Candidate?=null)
         suspend fun solve(todo:List<Need>,chosen:Map<String,Candidate>,visiting:Set<String>):Map<String,Candidate>? {
             check(++steps<=8192){"Bağımlılık çözümleme sınırı"};if(todo.isEmpty())return chosen
             val n=todo.first();val identity=n.publisher+"/"+n.id
             if(identity in visiting)return null
             val selected=chosen[identity];if(selected!=null)return if(n.exact?.manifest?.version?.let{it==selected.manifest.version}?:UpdateProtocol.Dependency(n.publisher,n.id,n.min,n.max).accepts(selected.manifest.version))solve(todo.drop(1),chosen,visiting)else null
-            val options=if(n.exact!=null)listOf(n.exact)else all.filter{it.first.getString("fingerprint")==n.publisher&&it.second.id==n.id&&it.second.type=="resolver"&&it.second.minApp<=manager.installedCode&&UpdateProtocol.Dependency(n.publisher,n.id,n.min,n.max).accepts(it.second.version)}.sortedWith{a,b->UpdateProtocol.compare(b.second.version,a.second.version)}.map{read(it)}
+            val options=if(n.exact!=null)listOf(n.exact)else all.filter{it.repo.getString("fingerprint")==n.publisher&&it.entry.id==n.id&&it.entry.type=="resolver"&&it.entry.minApp<=manager.installedCode&&UpdateProtocol.Dependency(n.publisher,n.id,n.min,n.max).accepts(it.entry.version)}.sortedWith{a,b->UpdateProtocol.compare(b.entry.version,a.entry.version)}.map{read(it)}
             for(c in options){
                 val deps=c.manifest.dependencies.map{Need(it.publisher,it.id,it.min,it.max)}
                 // The selected map catches incompatible diamonds; validate cycles separately after solving.
@@ -46,7 +69,7 @@ class PackageInstaller(private val manager:DistributionManager) {
                 if(found!=null)return found
             };return null
         }
-        val root=read(roots.first());val chosen=solve(listOf(Need(root.repo.getString("fingerprint"),root.manifest.id,"0.0.0","9999.9999.9999",root)),emptyMap(),emptySet())?:error("Uyumlu bağımlılık takımı bulunamadı")
+        val root=read(rootEntry);val chosen=solve(listOf(Need(root.repo.getString("fingerprint"),root.manifest.id,"0.0.0","9999.9999.9999",root)),emptyMap(),emptySet())?:error("Uyumlu bağımlılık takımı bulunamadı")
         val replacements=PackageSets.replacedProviders(existing,chosen.mapValues{it.value.manifest});val removed=replacements.values.flatten().toSet()
         val order=mutableListOf<Candidate>();val visiting=mutableSetOf<String>();val visited=mutableSetOf<String>()
         fun visit(c:Candidate){if(c.identity in visited)return;require(visiting.add(c.identity)){"Bağımlılık döngüsü"};c.manifest.dependencies.forEach{visit(chosen.getValue(it.publisher+"/"+it.id))};visiting.remove(c.identity);visited.add(c.identity);order.add(c)};chosen.values.forEach(::visit)

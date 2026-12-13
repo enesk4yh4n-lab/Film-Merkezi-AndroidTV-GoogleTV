@@ -19,6 +19,7 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
     private val activity=c
     private val iptv=IptvSettings(c,scope)
     fun iptvResult(request:Int,result:Int,data:android.content.Intent?)=iptv.result(request,result,data)
+    fun iptvPermissionResult(request: Int, granted: Boolean) = iptv.permissionResult(request, granted)
     private val pin=AdultPinPrompt(c,scope)
     private data class Row(val key:String,val title:String,val value:String="",val help:String="",val action:()->Unit)
     private var category="general";private var dialog:ClassicDialog?=null
@@ -89,6 +90,13 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
         category=key;categoryViews.forEach{(k,b)->b.isSelected=k==key}
         regularOptions.visibility=if(key=="updates")GONE else VISIBLE
         backButton.visibility=if(key=="updates")INVISIBLE else VISIBLE
+        val iptvBack = key == "iptv"
+        backButton.text = if (iptvBack) "‹  ${s(R.string.tv_back)}" else s(R.string.tv_back)
+        backButton.contentDescription = s(R.string.tv_back)
+        backButton.layoutParams = backButton.layoutParams.apply {
+            width = u(if (iptvBack) 96f else 80f)
+            height = u(if (iptvBack) 40f else 34f)
+        }
         if(key=="updates"){
             if(updates==null){val panel=DistributionPanel(activity,scope,maintenance.playing,
                 left={categoryViews["updates"]?.requestFocus()})
@@ -120,7 +128,7 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
         fun row(key:String,title:Int,value:String="",help:String="",action:()->Unit){rows.add(Row(key,s(title),value,help,action))}
         when(category){
             "iptv"->{
-                row("iptv-lists",R.string.iptv_m3u_lists,help=s(R.string.iptv_m3u_lists_help)){iptv.open()}
+                row("iptv-lists",R.string.iptv_my_lists,help=s(R.string.iptv_m3u_lists_help)){iptv.open()}
                 row("iptv-xtream",R.string.iptv_xtream_accounts,help=s(R.string.iptv_xtream_accounts_help)){iptv.openXtream()}
             }
             "general"->{
@@ -159,11 +167,11 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
                 row("site-management",R.string.site_manager_title,help=s(R.string.site_manager_help)){manageSites()}
                 v.installedSites().forEach{site->val id=site.id;rows.add(Row("site:$id",catalogPluginCode(id),context.getString(R.string.settings_site_state,on(id !in v.disabledCatalog),on(v.sourceAllowed(id)))){site(id)})}
             }
-            "support" -> {
-                row("support", R.string.support_project) { dialog = SupportQr.dialog(activity) }
+            "support"->{
+                row("support",R.string.support_project){dialog=SupportQr.dialog(activity)}
             }
             "about"->{
-                row("support", R.string.support_project) { dialog = SupportQr.dialog(activity) }
+                row("support",R.string.support_project){dialog=SupportQr.dialog(activity)}
                 row("transfer",R.string.transfer_title,help=s(R.string.transfer_help)){(activity as TvActivity).openDataTransfer()}
                 row("about",R.string.settings_licenses){information(R.string.settings_licenses){maintenance.licenses()}}
                 row("device",R.string.settings_device,android.os.Build.MODEL+" · API "+android.os.Build.VERSION.SDK_INT){information(R.string.settings_device){maintenance.deviceInfo()}}

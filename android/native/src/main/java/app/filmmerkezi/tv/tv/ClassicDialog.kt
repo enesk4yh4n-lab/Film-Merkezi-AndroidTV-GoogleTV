@@ -18,9 +18,12 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
     private var choices=spec.items.toList()
     private val checked=BooleanArray(choices.size){if(spec.multiple!=null)spec.multiple!!.getOrElse(it){false}else it==spec.selected}
     private val buttons=mutableMapOf<Int,Button>()
-    private val backButton=ClassicUi.button(activity,activity.getString(R.string.tv_back)){cancel()}.apply{tag="classic-dialog:back";if(spec.touch) isFocusableInTouchMode=false}
+    private val backLabel=activity.getString(R.string.tv_back)
+    private val backButton=ClassicUi.button(activity,if(spec.largeBack)"‹  $backLabel" else backLabel){cancel()}.apply{tag="classic-dialog:back";contentDescription=backLabel;if(spec.touch) isFocusableInTouchMode=false}
     private var lastBody:View?=null
     private var contentScroll:ScrollView?=null
+    private var closed:(()->Unit)?=null
+    fun onClosed(action:()->Unit){closed=action}
     private val summary by lazy{ClassicUi.text(activity,spec.message,12f,ClassicUi.muted)}
     private val recycler=RecyclerView(activity).apply{layoutManager=LinearLayoutManager(activity);itemAnimator=null;overScrollMode=View.OVER_SCROLL_NEVER}
     val choiceCount get()=choices.size
@@ -57,14 +60,15 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
         val root=LinearLayout(activity).apply{orientation=LinearLayout.VERTICAL;tag="classic-dialog";setPadding(u(22),u(20),u(22),u(18));background=ClassicUi.shape(activity,0xFF142233.toInt(),8f,0xFF344258.toInt())}
         val heading=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
         heading.addView(ClassicUi.text(activity,spec.title,20f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
-        heading.addView(backButton,LinearLayout.LayoutParams(u(58),u(30)))
-        if (spec.title.isNotBlank() || spec.header == null) root.addView(heading)
-        spec.header?.let { root.addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        heading.addView(backButton,LinearLayout.LayoutParams(u(if(spec.largeBack)96 else 58),u(if(spec.largeBack)40 else 30)))
+        root.addView(heading)
+        spec.header?.let{root.addView(it,LinearLayout.LayoutParams(-1,-2).apply{topMargin=u(12)})}
+        spec.searchRow?.let{root.addView(it,LinearLayout.LayoutParams(-1,-2).apply{topMargin=u(8)})}
         if(spec.message.isNotBlank()||spec.onInlineChoice!=null){
             summary.visibility=if(spec.message.isBlank())View.GONE else View.VISIBLE
             root.addView(summary,LinearLayout.LayoutParams(-1,-2).apply{topMargin=u(12);bottomMargin=u(10)})
         }
-        if(choices.isNotEmpty()){
+        if(choices.isNotEmpty()||spec.header!=null&&!spec.compactHeader){
             recycler.adapter=object:RecyclerView.Adapter<Holder>(){
                 override fun getItemCount()=choices.size
                 override fun onCreateViewHolder(parent:ViewGroup,type:Int)=Holder(ClassicUi.button(activity,""){}.apply{
@@ -96,13 +100,37 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
         root.addView(ClassicUi.text(activity,activity.getString(R.string.ux_panel_hint),10f,ClassicUi.muted),LinearLayout.LayoutParams(-1,-2).apply{topMargin=u(10)})
         setContentView(root);setCanceledOnTouchOutside(false)
         window?.apply{setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);setDimAmount(0.62f);setGravity(Gravity.CENTER);attributes=attributes.apply{windowAnimations=0}}
-        setOnDismissListener{origin?.takeIf{it.isShown}?.post{origin.requestFocus()}}
+        setOnDismissListener{closed?.invoke();origin?.takeIf{it.isShown}?.post{origin.requestFocus()}}
     }
     override fun dispatchKeyEvent(event:KeyEvent):Boolean {
         val code=event.keyCode
         if(code !in listOf(KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN))return super.dispatchKeyEvent(event)
         val focus=currentFocus?:return super.dispatchKeyEvent(event)
         fun go(target:View?):Boolean{if(event.action==KeyEvent.ACTION_DOWN)target?.requestFocus();return true}
+        val header=spec.header?.getFocusables(View.FOCUS_FORWARD)?.filter{it !is ViewGroup&&it.isShown&&it.isEnabled}.orEmpty()
+        val searchControls=spec.searchRow?.getFocusables(View.FOCUS_FORWARD)
+            ?.filter{it !is ViewGroup&&it.isShown&&it.isEnabled}.orEmpty()
+        val headerIndex=header.indexOf(focus)
+        if(headerIndex>=0)return when(code){
+            KeyEvent.KEYCODE_DPAD_LEFT->go(header.getOrNull(headerIndex-1))
+            KeyEvent.KEYCODE_DPAD_RIGHT->go(header.getOrNull(headerIndex+1))
+            KeyEvent.KEYCODE_DPAD_UP->go(backButton)
+            else->if(searchControls.isNotEmpty())go(searchControls.first())
+                else {if(event.action==KeyEvent.ACTION_DOWN&&choices.isNotEmpty())focusChoice(0);true}
+        }
+        val searchIndex=searchControls.indexOf(focus)
+        if(searchIndex>=0){
+            val keyboardVisible=androidx.core.view.ViewCompat.getRootWindowInsets(focus)
+                ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())==true
+            return when(code){
+                KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT->{
+                    if(focus is EditText&&(keyboardVisible||code==KeyEvent.KEYCODE_DPAD_LEFT))return super.dispatchKeyEvent(event)
+                    go(searchControls.getOrNull(searchIndex+if(code==KeyEvent.KEYCODE_DPAD_LEFT)-1 else 1)?:focus)
+                }
+                KeyEvent.KEYCODE_DPAD_UP->go(header.firstOrNull()?:backButton)
+                else->{if(event.action==KeyEvent.ACTION_DOWN&&choices.isNotEmpty())focusChoice(0);true}
+            }
+        }
         fun focusableBody():List<View> = spec.content?.getFocusables(View.FOCUS_FORWARD)?.filter{it !is ViewGroup&&it.isShown&&it.isEnabled}?:emptyList()
         fun body(last:Boolean=false):Boolean {
             if(event.action==KeyEvent.ACTION_DOWN){
@@ -110,7 +138,7 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
                 else (lastBody?.takeIf{it.isShown}?:if(last)focusableBody().lastOrNull()else focusableBody().firstOrNull())?.requestFocus()
             };return true
         }
-        if(focus===backButton)return when(code){KeyEvent.KEYCODE_DPAD_DOWN->if(choices.isNotEmpty()||focusableBody().isNotEmpty())body()else go(buttons.values.firstOrNull());else->true}
+        if(focus===backButton)return when(code){KeyEvent.KEYCODE_DPAD_DOWN->if(header.isNotEmpty())go(header.first())else if(choices.isNotEmpty()||focusableBody().isNotEmpty())body()else go(buttons.values.firstOrNull());else->true}
         val actions=buttons.values.filter{it.isShown&&it.isEnabled};val action=actions.indexOf(focus)
         if(action>=0)return when(code){
             KeyEvent.KEYCODE_DPAD_LEFT->go(actions.getOrNull((action-1).coerceAtLeast(0)))
@@ -124,7 +152,7 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
             if(code==KeyEvent.KEYCODE_DPAD_LEFT||code==KeyEvent.KEYCODE_DPAD_RIGHT)return true
             if(event.action==KeyEvent.ACTION_UP)return true
             val next=index+if(code==KeyEvent.KEYCODE_DPAD_UP)-1 else 1
-            if(next<0)backButton.requestFocus()else if(next>=choices.size)(actions.firstOrNull()?:focus).requestFocus()else focusChoice(next)
+            if(next<0)(searchControls.firstOrNull()?:header.firstOrNull()?:backButton).requestFocus()else if(next>=choices.size)(actions.firstOrNull()?:focus).requestFocus()else focusChoice(next)
             return true
         }
         val fields=focusableBody();val field=fields.indexOf(focus)
@@ -150,6 +178,7 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
         return super.dispatchKeyEvent(event)
     }
     private fun focusChoice(index:Int){
+        if(choices.isEmpty())return
         val target=index.coerceIn(0,choices.lastIndex)
         recycler.findViewHolderForAdapterPosition(target)?.itemView?.let{if(it.top>=0&&it.bottom<=recycler.height){it.requestFocus();return}}
         recycler.scrollToPosition(target)
@@ -159,8 +188,9 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
     }
     override fun show(){
         super.show()
-        val height=if(choices.isNotEmpty()||spec.content!=null)u(350).coerceAtMost((activity.resources.displayMetrics.heightPixels*0.86f).toInt())else -2
+        val height=if(choices.isNotEmpty()||spec.content!=null||spec.header!=null&&!spec.compactHeader)u(350).coerceAtMost((activity.resources.displayMetrics.heightPixels*0.86f).toInt())else -2
         window?.setLayout(u(650).coerceAtMost((activity.resources.displayMetrics.widthPixels*0.9f).toInt()),height)
+        if(spec.initialFocus?.requestFocus()==true)return
         if(choices.isNotEmpty())recycler.post{
             val target=spec.initialChoice
             if(target!=null)focusChoice(target)else{
@@ -174,7 +204,14 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
     }
     class Builder(internal val activity:Activity){
         internal var title="";internal var message="";internal var content:View?=null
-        internal var header: View? = null
+        internal var header:View?=null
+        internal var compactHeader=false
+        internal var searchRow:View?=null
+        internal var initialFocus:View?=null
+        internal var largeBack=false
+        fun header(view:View,focus:View?=null,compact:Boolean=false)=apply{header=view;initialFocus=focus;compactHeader=compact}
+        fun searchRow(view:View)=apply{searchRow=view}
+        fun largeBack()=apply{largeBack=true}
         internal var touch=false
         internal var itemMaxLines=1
         internal var initialChoice:Int?=null
@@ -189,7 +226,6 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
         fun setTitle(id:Int)=setTitle(activity.getString(id))
         fun setMessage(value:String)=apply{message=value}
         fun setMessage(id:Int)=setMessage(activity.getString(id))
-        fun header(value: View) = apply { header = value }
         fun setView(value:View)=apply{content=value}
         fun touchFriendly()=apply{touch=true}
         fun setItems(values:Array<String>,choose:(ClassicDialog,Int)->Unit)=apply{items=values.toList();onChoice=choose}

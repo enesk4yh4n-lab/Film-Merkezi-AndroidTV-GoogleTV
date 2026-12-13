@@ -89,7 +89,8 @@ class ClassicEpisodeGridFragment:VerticalGridSupportFragment(){
         selected=next;grid.setSelectedPosition(next,object:ViewHolderTask{
             override fun run(holder:androidx.recyclerview.widget.RecyclerView.ViewHolder){
                 val row=holder.itemView as? ViewGroup?:return
-                row.getChildAt(if(more)1 else 0)?.takeIf{it.isShown}?.requestFocus()
+                val preferred=row.getChildAt(if(more)1 else 0)?.takeIf{it.isShown&&it.isEnabled}
+                if(preferred?.requestFocus()!=true)row.getChildAt(0)?.requestFocus()
             }
         });return true
     }

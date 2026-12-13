@@ -107,7 +107,8 @@ class PluginWorkerService:Service() {
                     require(o.optString("method", "GET") == "GET" && !o.has("body") && !o.has("fields"))
                     require(referer.trimEnd('/') == callerSite.getString("base").trimEnd('/'))
                     val (bytes, finalUrl) = httpSlots.withPermit {
-                        UserIptvNetwork.fetchBytes(url, o.optInt("byteLimit", 512 * 1024).coerceIn(1, 512 * 1024),
+                        val limit = UserIptvNetwork.liveManifestLimit
+                        UserIptvNetwork.fetchBytes(url, o.optInt("byteLimit", limit).coerceIn(1, limit),
                             UserIptvNetwork.publicClient,
                             ((o.optLong("timeoutMs", 8000).coerceIn(1000, 8000) + 999) / 1000), referer)
                     }

@@ -107,6 +107,12 @@ class RepositoryDiscovery(private val read:suspend(String,Int)->ByteArray,privat
         return result.copy(address=url,sites=entries.count{it.type=="site"},resolvers=entries.count{it.type=="resolver"},
             iptv=entries.count{it.type=="iptv"})
     }
+
+    /** The setup wizard can verify the known index while GitHub name search is still running. */
+    suspend fun setupCandidate():RepositorySearchResult?=withTimeoutOrNull(8000){
+        verify(RepositorySearchResult("enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV-Eklentiler","main",""))
+            ?.takeIf{it.sites>0}
+    }
     suspend fun search(text:String="",user:Boolean=false,page:Int=1,refresh:Boolean=false):RepositorySearchPage {
         require(page in 1..10){"Arama sayfası geçersiz."};val term=query(text,user);val key="$user|$term|$page"
         if(!refresh)synchronized(cache){cache[key]?.takeIf{now()-it.first<300000}?.let{return it.second}}

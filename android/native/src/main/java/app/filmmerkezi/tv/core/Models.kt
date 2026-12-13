@@ -75,11 +75,16 @@ object CatalogMerge {
 }
 
 object TextKey {
-    fun clean(value: String) = value.replace(Regex("\\s+"), " ").trim()
+    private val whitespace = Regex("\\s+")
+    private val combiningMarks = Regex("\\p{M}+")
+    private val nonAlphanumeric = Regex("[^a-z0-9]+")
+    private val watchSuffix = Regex("\\s+(?:full\\s+(?:hd\\s+)?film(?:\\s+hd)?|full\\s+hd|hd\\s+film|türkçe\\s+dublaj|türkçe\\s+altyazılı)?\\s*izle$", RegexOption.IGNORE_CASE)
+
+    fun clean(value: String) = value.replace(whitespace, " ").trim()
     fun fold(value: String): String = Normalizer.normalize(value.replace('İ', 'i').replace('ı', 'i')
         .replace('ş', 's').replace('Ş', 's').replace('ğ', 'g').replace('Ğ', 'g'), Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), " ").trim()
-    fun title(value: String): String = clean(value).replace(Regex("\\s+(?:full\\s+(?:hd\\s+)?film(?:\\s+hd)?|full\\s+hd|hd\\s+film|türkçe\\s+dublaj|türkçe\\s+altyazılı)?\\s*izle$", RegexOption.IGNORE_CASE), "").trim()
+        .replace(combiningMarks, "").lowercase(Locale.ROOT).replace(nonAlphanumeric, " ").trim()
+    fun title(value: String): String = clean(value).replace(watchSuffix, "").trim()
     fun hash(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).take(12).joinToString("") { "%02x".format(it.toInt() and 255) }
 }
 

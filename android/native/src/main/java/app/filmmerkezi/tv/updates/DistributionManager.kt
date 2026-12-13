@@ -321,5 +321,6 @@ class DistributionManager internal constructor(private val context:Context,val t
     }
     fun index(repo:JSONObject):UpdateProtocol.Index {val raw=repo.getString("index").toByteArray(Charsets.UTF_8);UpdateProtocol.verify(raw,repo.getString("signature"),repo.getString("publicKey"));return UpdateProtocol.index(raw)}
     suspend fun search(text:String="",user:Boolean=false,page:Int=1,refresh:Boolean=false)=discovery.search(text,user,page,refresh)
+    suspend fun setupRepositoryCandidate()=discovery.setupCandidate()
     suspend fun address(result:RepositorySearchResult)=discovery.address(result)
 }

@@ -1,4 +1,26 @@
 <resources>
+    <string name="iptv_my_lists">My playlists</string>
+    <string name="iptv_add_list">Add playlist</string>
+    <string name="iptv_github_tab">Search GitHub</string>
+    <string name="iptv_no_lists">No saved channel playlists.</string>
+    <string name="iptv_no_accounts">No saved Xtream accounts.</string>
+    <string name="iptv_file_source">File</string>
+    <string name="iptv_address_source">Link</string>
+    <string name="iptv_refreshing">Refreshing…</string>
+    <string name="iptv_retry_refresh">Try again</string>
+    <string name="iptv_select_folder">Choose folder</string>
+    <string name="iptv_select_file">Choose a file</string>
+    <string name="iptv_app_files">App files</string>
+    <string name="iptv_downloads">Downloads</string>
+    <string name="iptv_system_picker_missing">No Android file picker on this TV. Showing app files.</string>
+    <string name="iptv_downloads_denied">Permission to read Downloads was declined. Showing app files.</string>
+    <string name="iptv_folder_unavailable">Could not read the selected folder. Showing app files.</string>
+    <string name="iptv_empty_local_folder">No M3U or M3U8 files in this location.\n%1$s</string>
+    <string name="iptv_app_volume">Storage %1$d</string>
+    <string name="iptv_select_location_hint">Choose the folder or file containing your M3U or M3U8 channel playlist.</string>
+    <string name="iptv_empty_folder">This folder has no M3U or M3U8 files.</string>
+    <string name="iptv_replace_file">Replace file</string>
+    <string name="iptv_file_invalid">Could not read the file. Choose an M3U or M3U8 channel playlist up to 3 MiB.</string>
     <string name="live_repository_package_count">%1$d IPTV packages</string>
     <string name="live_tv">Live TV</string>
     <string name="live_back">Back</string>

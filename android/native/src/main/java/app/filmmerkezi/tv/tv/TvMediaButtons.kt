@@ -41,7 +41,7 @@ internal class TvMediaButtons(context:Context,private val playing:(Boolean)->Uni
                 override fun onMediaButtonEvent(intent:Intent):Boolean {
                     val key=intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
                     if(key?.keyCode==KeyEvent.KEYCODE_MEDIA_STOP){
-                        if(key.action==KeyEvent.ACTION_DOWN)stop()
+                        if(key.action==KeyEvent.ACTION_UP&&!key.isCanceled)stop()
                         return true
                     }
                     return super.onMediaButtonEvent(intent)

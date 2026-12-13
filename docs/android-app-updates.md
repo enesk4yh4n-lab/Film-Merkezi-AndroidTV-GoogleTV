@@ -6,6 +6,8 @@ Site veya çözümleyici değişikliği [eklenti SDK akışından](android-plugi
 
 README, Release ve uygulama içi güncelleme notlarının kapsamı [ortak GitHub yayın kurallarında](github-yayin-kurallari.md) tanımlıdır.
 
+Uygulama sürüm dizisi 1.0.0 ile başlar. Sonraki düzeltme sürümü 1.0.1 olarak ilerler. Android versionCode her yayında artmaya devam eder.
+
 1. `android/native/build.gradle.kts` içindeki versionCode'u artırın ve versionName'i değiştirin. Kalıcı APK sertifikasını koruyun.
 2. Değişen bölümün testleri ve lint sonrası küçültülmüş release APK'yı derleyin, yerel JKS ile [sign-release.ps1](../tools/sign-release.ps1) üzerinden imzalayın. APK'yı üzerine kurarak kayıtların korunduğunu doğrulayın. Yerel kütüphane paketlemesi değiştiğinde 32 bit `x86` ve `x86_64` emülatörlerde kurulumu ayrı sınayın.
 3. Kaynak commit/tag'ini GitHub'a gönderin. `v<versionName>` GitHub Release oluşturun; doğrulanmış APK'yı sabit dosya adıyla yükleyin. İmzalama JKS'sini/şifresini yüklemeyin.

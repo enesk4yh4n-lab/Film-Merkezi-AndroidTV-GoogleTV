@@ -13,6 +13,7 @@ data class IdentityDecision(val state:IdentityState,val reason:String)
 /** Native counterpart of the Tizen evidence rules; presentation changes never edit source IDs. */
 object ContentIdentity {
     private val imdbPattern=Regex("^tt\\d{7,10}$")
+    private val headingYearPattern=Regex("\\b((?:19|20)\\d{2})\\)?$")
     private val trailing=Regex("(?:\\s+|\\s*[-–—|:]\\s*)(?:full(?:\\s+hd)?(?:\\s+film)?|hd(?:\\s+film)?|1080p|720p|2160p|4k|izle|(?:turkce|ingilizce)\\s+(?:dublaj(?:li)?|altyazi(?:li)?)(?:\\s*(?:&|ve)\\s*(?:dublaj|altyazili))?|dublaj(?:li)?|altyazi(?:li)?|turkce)\\s*$")
     private val brands="netflix|disney(?:\\s+plus|\\+)?|hbo(?:\\s+max)?|max|amazon(?:\\s+prime)?|prime\\s+video|apple(?:\\s+tv\\+?)?|marvel|dc|hulu|paramount|peacock|mubi|blutv|exxen|gain|tabii"
     private val seasonPattern=Regex("(?:\\s+|\\s*[-–—|:]\\s*)(?:\\d+\\.?\\s*(?:sezon|season)(?:\\s*\\d+\\.?\\s*(?:bolum|episode))?|(?:sezon|season)\\s*\\d+)(?:\\s+(?:$brands))?\\s*$")
@@ -101,10 +102,13 @@ object ContentIdentity {
         try{return action()}finally{batch.remove()}
     }
     fun facts(c:Card):Facts {val cache=batch.get();return cache?.get(c)?:buildFacts(c).also{cache?.put(c,it)}}
+    private fun headingYear(title:String,year:Int?)=
+        headingYearPattern.find(cleanTitle(title,year))?.groupValues?.get(1)?.toIntOrNull()
+
     private fun buildFacts(c:Card):Facts {
         val e=evidence(c);val year=e?.year?:c.year
         val rawTitle=e?.title?.ifBlank{c.title}?:c.title
-        val headingYear=Regex("\\b((?:19|20)\\d{2})\\)?$").find(cleanTitle(rawTitle,year))?.groupValues?.get(1)?.toIntOrNull()
+        val headingYear=headingYear(rawTitle,year)
         val names=linkedMapOf<String,Boolean>()
         val aliasKinds=linkedMapOf<String,String>()
         fun add(s:String,strong:Boolean=true,aliasKind:String=""){val n=name(cleanTitle(s,year?:headingYear));if(n.isNotBlank()){names[n]=(names[n]==true)||strong;if(!strong&&aliasKind.isNotBlank())aliasKinds.putIfAbsent(n,aliasKind)}}
@@ -241,7 +245,12 @@ object ContentIdentity {
         return answer(IdentityState.UNCERTAIN,"presentation-alias")
     }
     fun equivalent(a:Card,b:Card)=a.ref.id==b.ref.id||decide(a,b).state==IdentityState.SAME
-    fun displayTitle(c:Card)=if(c.ref.kind in setOf(ContentKind.EPISODE,ContentKind.COLLECTION))TextKey.clean(c.title)else cleanTitle(c.title,facts(c).year?:facts(c).headingYear)
+    fun displayTitle(c:Card):String {
+        if(c.ref.kind==ContentKind.EPISODE||c.ref.kind==ContentKind.COLLECTION)return TextKey.clean(c.title)
+        val e=evidence(c)
+        val year=e?.year?:c.year?:headingYear(e?.title?.ifBlank{c.title}?:c.title,null)
+        return cleanTitle(c.title,year)
+    }
     fun relevant(c:Card,query:String):Boolean {val q=TextKey.fold(cleanTitle(query));return q.isNotBlank()&&facts(c).names.keys.any{it.contains(q)}}
     fun corroborate(input:Card,references:List<Card>):Card {
         var c=input

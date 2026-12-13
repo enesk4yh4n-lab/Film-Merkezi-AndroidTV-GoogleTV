@@ -12,8 +12,7 @@ internal object SupportQr {
     private const val address = "buymeacoffee.com/enesk4yh4n"
 
     fun dialog(activity: Activity) = ClassicDialog.Builder(activity)
-        .header(content(activity, standalone = true))
-        .setPositiveButton(R.string.tv_back, null)
+        .header(content(activity, standalone = true), compact = true)
         .show()
 
     fun content(context: Context, standalone: Boolean = false): LinearLayout {

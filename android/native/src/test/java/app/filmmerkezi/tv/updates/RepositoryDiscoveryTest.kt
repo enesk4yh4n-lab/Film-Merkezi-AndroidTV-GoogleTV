@@ -32,6 +32,19 @@ class RepositoryDiscoveryTest {
     private fun missing():Nothing=throw UpdateHttpFailure(404,message="HTTP 404")
     private suspend fun reject(block:suspend()->Unit):Throwable=try{block();error("Expected rejection")}catch(e:AssertionError){throw e}catch(e:Exception){e}
 
+    @Test fun setupCandidateUsesSignedIndexWithoutGithubApi()=runBlocking {
+        val files=signed()
+        fun discovery(tampered:Boolean)=RepositoryDiscovery({url,_->
+            assertTrue(url.startsWith("https://raw.githubusercontent.com/"))
+            if("/v3/" in url)missing()
+            val name=url.substringAfterLast('/')
+            val bytes=files[name]?:missing()
+            if(tampered&&name==UpdateProtocol.INDEX)bytes+32.toByte()else bytes
+        })
+        assertEquals(1,discovery(false).setupCandidate()?.sites)
+        assertTrue(reject{discovery(true).setupCandidate()} is IllegalArgumentException)
+    }
+
     @Test fun defaultQueryUsesRepositoryNameAndChecksExactSignature()=runBlocking {
         val signed=signed();val calls=mutableListOf<String>()
         val discovery=RepositoryDiscovery({url,_->calls.add(url);when{url.contains("/search/")->page(result());url.startsWith(root)->signed[url.removePrefix(root)]?:missing();else->missing()}})

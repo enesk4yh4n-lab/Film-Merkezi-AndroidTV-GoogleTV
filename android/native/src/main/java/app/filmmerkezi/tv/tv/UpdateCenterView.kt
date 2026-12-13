@@ -146,7 +146,10 @@ internal class UpdateCenterView(private val activity:Activity,private val left:(
         applicationCard.description.accessibilityLiveRegion=ACCESSIBILITY_LIVE_REGION_POLITE
         back.setOnKeyListener{_,code,event->if(event.action!=KeyEvent.ACTION_DOWN)false else when(code){
             KeyEvent.KEYCODE_DPAD_LEFT->{if(home)advanced.requestFocus()else left();true}
-            KeyEvent.KEYCODE_DPAD_DOWN->{focusFirst();true}
+            KeyEvent.KEYCODE_DPAD_DOWN->{
+                if(!home||!focusKey("updates:repositories"))focusFirst()
+                true
+            }
             KeyEvent.KEYCODE_DPAD_UP->{up();true}
             KeyEvent.KEYCODE_DPAD_RIGHT->true
             else->false
@@ -156,7 +159,7 @@ internal class UpdateCenterView(private val activity:Activity,private val left:(
             KeyEvent.KEYCODE_DPAD_RIGHT->back.requestFocus()
             KeyEvent.KEYCODE_DPAD_LEFT->{left();true}
             KeyEvent.KEYCODE_DPAD_UP->{up();true}
-            KeyEvent.KEYCODE_DPAD_DOWN->focusCard()
+            KeyEvent.KEYCODE_DPAD_DOWN->focusKey("updates:application")||focusCard()
             else->false
         }}
         applicationCard.action.setOnKeyListener{_,code,event->cardDirection(code,event,false)}

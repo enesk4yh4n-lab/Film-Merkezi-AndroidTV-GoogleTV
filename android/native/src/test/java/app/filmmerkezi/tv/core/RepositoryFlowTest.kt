@@ -20,6 +20,19 @@ internal fun recordedCatalog(siteId:String):String {
 }
 
 class RepositoryFlowTest {
+    @Test fun providerRequestsWaitForActivationAfterTheInitialSnapshot()=runBlocking {
+        val network=Network()
+        val entered=CompletableDeferred<Unit>()
+        val ready=CompletableDeferred<Unit>()
+        val repository=CatalogRepository(network,awaitProviderStartup={entered.complete(Unit);ready.await()})
+        val initial=CompletableDeferred<UnifiedPage>()
+        val read=async{repository.observeBrowse().onEach{initial.complete(it)}.last()}
+        withTimeout(3000){entered.await()}
+        assertTrue(withTimeout(3000){initial.await()}.items.isEmpty())
+        assertEquals(0,network.peak.get())
+        ready.complete(Unit)
+        assertTrue(withTimeout(5000){read.await()}.items.isNotEmpty())
+    }
     private class Network:WebTransport {
         val active=AtomicInteger();val peak=AtomicInteger();var cancelled=0
         private val bodies=Sites.all.associate{site->

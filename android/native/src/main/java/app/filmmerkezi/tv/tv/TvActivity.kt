@@ -43,6 +43,10 @@ class TvActivity:FragmentActivity() {
     internal fun openDataTransfer(){transferPanel=DataTransferPanel(this,scope,{::playback.isInitialized&&playback.active}).also{it.open()}}
     @Deprecated("Framework file picker bridge")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:android.content.Intent?){if(settingsScreen?.iptvResult(requestCode,resultCode,data)==true||transferPanel?.result(requestCode,resultCode,data)==true)return;super.onActivityResult(requestCode,resultCode,data)}
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        settingsScreen?.iptvPermissionResult(requestCode, grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED)
+    }
     private var playbackOverrides=app.filmmerkezi.tv.settings.PlaybackOverrides()
     private var preferenceRevision=0
     private var adultBlocked=false
@@ -110,9 +114,12 @@ class TvActivity:FragmentActivity() {
     private var detailImage:ImageView?=null
     private var firstContent:View?=null
     private var contentReturn:View?=null
+    private var cardEntry:View?=null
     private var queryView:EditText?=null
     private var heroButton:Button?=null
     private var homeHero:View?=null
+    private data class HomeShowcase(val root:FrameLayout,val image:ImageView,val title:TextView,val meta:TextView,val explore:Button)
+    private var showcase:HomeShowcase?=null
     private var homeStatus:View?=null
     private lateinit var playback:PlaybackSession
     private var playerView:PlayerView?=null
@@ -183,7 +190,7 @@ class TvActivity:FragmentActivity() {
             keyboardVisible=visible
             insets
         }
-        mediaButtons=TvMediaButtons(this,{if(!exitOpen&&!finishBusy&&!adultBlocked)playback.setPlaying(it)},{if(::playback.isInitialized&&playback.active)onBackPressed()},::changeEpisode,{settings.value.player.seekSeconds})
+        mediaButtons=TvMediaButtons(this,{if(!exitOpen&&!finishBusy&&!adultBlocked)playback.setPlaying(it)},::stopFromMediaButton,::changeEpisode,{settings.value.player.seekSeconds})
         playback=PlaybackSession(this,object:PlaybackSession.Listener{
             override fun onEngineChanged(player:ExoPlayer?){playerView?.player=player;subtitleAppearance?.bind(player);mediaButtons.bind(player)}
             override fun onMessage(resource:Int,label:String){
@@ -318,11 +325,15 @@ class TvActivity:FragmentActivity() {
         }
         firstPages.prioritize(visibleCatalogKeys())
         if(state.screen==TvScreen.SEARCH&&searchQuery!=state.query){clearCatalogScreen(TvScreen.SEARCH);searchQuery=state.query;focuses.remove(TvScreen.SEARCH)}
+        val previousStatus=homeStatus as? FrameLayout
         rows=null;grid=null;episodeGrid=null;firstContent=null;feedAction=null;feedActionLabel=0;contentReturn=null;queryView=null;heroButton=null;heroCard=null;heroImage=null;homeHero=null;homeStatus=null
+        cardEntry=null
         supportFragmentManager.findFragmentById(R.id.tv_content)?.let{supportFragmentManager.beginTransaction().remove(it).commitNow()}
         val style=Triple(scopeName(),supports(ContentKind.MOVIE),supports(ContentKind.SERIES))
         val layoutScope="${resources.displayMetrics.widthPixels}:${settings.value.largeText}"
         val reuse=catalogShell?.takeIf{shellStyle==style&&shellScope==layoutScope&&::body.isInitialized&&body.parent===ui}
+        showcase?.root?.let{(it.parent as? ViewGroup)?.removeView(it)}
+        if(reuse==null)showcase=null
         if(reuse!=null){
             ui.removeView(body)
         }else{
@@ -345,16 +356,24 @@ class TvActivity:FragmentActivity() {
         if(reuse==null)ui.addView(shell.root,LinearLayout.LayoutParams(-1,dp(88)))
         body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(37),0,dp(37),0)}
         ui.addView(body,1,LinearLayout.LayoutParams(-1,0,1f))
-        val statusPanel=FrameLayout(this)
+        val statusPanel=previousStatus?.takeIf{reuse!=null}?.also{(it.parent as? ViewGroup)?.removeView(it)}
+            ?:FrameLayout(this).apply{
+                addView(ClassicUi.text(this@TvActivity,"",9.5f,muted).apply{id=R.id.tv_site_status},
+                    FrameLayout.LayoutParams(-1,dp(19),Gravity.BOTTOM).apply{leftMargin=dp(6);rightMargin=dp(90)})
+                val response=button(getString(R.string.classic_site_responses)){showSiteStatus()}.apply{
+                    tag="catalog:responses";setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,dp(8).toFloat());setPadding(dp(5),0,dp(5),0)
+                }
+                addView(response,FrameLayout.LayoutParams(dp(69),dp(19),Gravity.RIGHT or Gravity.BOTTOM).apply{rightMargin=dp(6)})
+                addView(button(""){chooseSort()}.apply{tag="catalog:home-sort"},
+                    FrameLayout.LayoutParams(dp(146),dp(24),Gravity.RIGHT or Gravity.TOP).apply{topMargin=dp(16);rightMargin=dp(8)})
+            }
         homeStatus=statusPanel
         statusPanel.visibility=if(state.screen==TvScreen.DETAIL)View.GONE else View.VISIBLE
-        status=ClassicUi.text(this,"",9.5f,muted).apply{id=R.id.tv_site_status;gravity=Gravity.CENTER_VERTICAL}
-        statusPanel.addView(status,FrameLayout.LayoutParams(-1,dp(19),Gravity.BOTTOM).apply{leftMargin=dp(6);rightMargin=dp(90)})
-        val response=button(getString(R.string.classic_site_responses)){showSiteStatus()}.apply{tag="catalog:responses";setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,dp(8).toFloat());setPadding(dp(5),0,dp(5),0)}
-        statusPanel.addView(response,FrameLayout.LayoutParams(dp(69),dp(19),Gravity.RIGHT or Gravity.BOTTOM).apply{rightMargin=dp(6)})
-        if(state.screen==TvScreen.HOME){
-            statusPanel.addView(button(getString(R.string.classic_sort,sortLabels()[classicSort.ordinal]),R.id.classic_sort){chooseSort()},
-                FrameLayout.LayoutParams(dp(146),dp(24),Gravity.RIGHT or Gravity.TOP).apply{topMargin=dp(16);rightMargin=dp(8)})
+        status=statusPanel.findViewById<TextView>(R.id.tv_site_status).apply{text="";gravity=Gravity.CENTER_VERTICAL}
+        statusPanel.findViewWithTag<Button>("catalog:home-sort").apply{
+            visibility=if(state.screen==TvScreen.HOME)View.VISIBLE else View.GONE
+            id=if(visibility==View.VISIBLE)R.id.classic_sort else View.NO_ID
+            if(visibility==View.VISIBLE)text=getString(R.string.classic_sort,sortLabels()[classicSort.ordinal])
         }
         body.addView(statusPanel,LinearLayout.LayoutParams(-1,if(state.screen==TvScreen.DETAIL)0 else dp(if(state.screen==TvScreen.HOME)70 else 28)))
         if(reuse==null){val footer=FrameLayout(this).apply{setPadding(dp(37),0,dp(37),0)}
@@ -427,11 +446,10 @@ class TvActivity:FragmentActivity() {
     private fun shown(items:List<UnifiedItem>)=CatalogPresentation.project(items,settings.value.catalog())
     private fun tiles(items:List<UnifiedItem>)=items.map{TvTile(it.displayKey.ifBlank{it.identity},ContentIdentity.displayTitle(it.card)+(if(it.displayKey.isNotBlank())" · "+catalogPluginCode(it.card.ref.siteId) else ""),it)}
     private fun libraryTile(record:LibraryRecord)=TvPolicy.tile(record.card,record.positionMs,record.durationMs)
-    private fun home() {
+    private fun createShowcase():HomeShowcase {
         val hero=FrameLayout(this).apply{background=ClassicUi.shape(this@TvActivity,0xFF192A3C.toInt(),7f);clipToOutline=true}
-        homeHero=hero
-        heroImage=ImageView(this).apply{scaleType=ImageView.ScaleType.CENTER_CROP;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
-        hero.addView(heroImage,FrameLayout.LayoutParams(dp(400),-1,Gravity.RIGHT))
+        val image=ImageView(this).apply{scaleType=ImageView.ScaleType.CENTER_CROP;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+        hero.addView(image,FrameLayout.LayoutParams(dp(400),-1,Gravity.RIGHT))
         hero.addView(View(this).apply{background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(0xFF192A3C.toInt(),0xFF172638.toInt(),0x00172638))},FrameLayout.LayoutParams(-1,-1))
         val info=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(10),0,0)}
         info.addView(ClassicUi.text(this,getString(R.string.classic_showcase),9f,ClassicUi.gold).apply{letterSpacing=0.12f})
@@ -439,14 +457,22 @@ class TvActivity:FragmentActivity() {
         info.addView(title,LinearLayout.LayoutParams(dp(500),dp(25)))
         val meta=ClassicUi.text(this,"",9f,muted);info.addView(meta,LinearLayout.LayoutParams(dp(500),dp(14)))
         val actions=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-        heroButton=ClassicUi.button(this,"▶ "+getString(R.string.tv_explore),R.id.tv_hero_action,goldFill=true){
+        val explore=ClassicUi.button(this,"▶ "+getString(R.string.tv_explore),R.id.tv_hero_action,goldFill=true){
             heroCard?.let{c->open(homeFeatured().firstOrNull{it.card.ref.id==c.ref.id}?:UnifiedItem(ContentIdentity.key(c),c,listOf(c)))}
         }
-        actions.addView(heroButton,LinearLayout.LayoutParams(dp(64),dp(23)))
+        actions.addView(explore,LinearLayout.LayoutParams(dp(64),dp(23)))
         actions.addView(ClassicUi.button(this,getString(R.string.classic_recommend),R.id.classic_recommend,goldFill=true){showRecommendations()},LinearLayout.LayoutParams(dp(88),dp(23)).apply{marginStart=dp(8)})
         ClassicDirections.horizontal(actions)
         info.addView(actions);hero.addView(info)
-        body.addView(hero,LinearLayout.LayoutParams(-1,dp(104)).apply{bottomMargin=dp(8)});firstContent=heroButton
+        return HomeShowcase(hero,image,title,meta,explore)
+    }
+
+    private fun home() {
+        val (hero,image,title,meta,explore)=showcase?:createShowcase().also{showcase=it}
+        homeHero=hero;heroImage=image;heroButton=explore;firstContent=explore
+        hero.visibility=View.VISIBLE
+        title.setText(R.string.native_app_name);meta.text=""
+        body.addView(hero,LinearLayout.LayoutParams(-1,dp(104)).apply{bottomMargin=dp(8)})
         rowsContainer()
         fun update(){
             showHomeRows()
@@ -473,6 +499,7 @@ class TvActivity:FragmentActivity() {
                     val query=CatalogQuery(if(screen==TvScreen.SERIES)ContentKind.SERIES else ContentKind.MOVIE)
                     firstPages.observe(feedKey(screen,site,query)){catalogFlow(TvNav(screen),site,query=query)}.distinctUntilChanged().collect{page->
                         homePages[screen]=page
+                        if(current.screen==TvScreen.HOME)firstPages.prioritize(visibleCatalogKeys())
                         scheduleHomeDraw()
                     }
                     homeLoaded.add(screen)
@@ -481,6 +508,7 @@ class TvActivity:FragmentActivity() {
                     homePages[screen]=homePages[screen]?.copy(failures=failed)?:UnifiedPage(emptyList(),emptyMap(),failed)
                     homeLoaded.add(screen)
                 }
+                if(current.screen==TvScreen.HOME)firstPages.prioritize(visibleCatalogKeys())
                 scheduleHomeDraw()
             }} }
         }
@@ -593,7 +621,26 @@ class TvActivity:FragmentActivity() {
     private fun feedKey(screen:TvScreen,site:String,query:CatalogQuery)=screen.section?.let{"$site:$it"}?:browseKey(site,query)
     private fun homeKeys()=homeScreens.map{feedKey(it,catalogPreferences.siteId,CatalogQuery(if(it==TvScreen.SERIES)ContentKind.SERIES else ContentKind.MOVIE))}.toSet()
     private fun visibleCatalogKeys()=when(current.screen){
-        TvScreen.HOME->homeKeys().associateWith{1}
+        TvScreen.HOME->{
+            val preferences=settings.value
+            val lead=homeScreens.mapNotNull{ screen->
+                val row=when(screen){
+                    TvScreen.MOVIES->"movies"
+                    TvScreen.SERIES->"series"
+                    TvScreen.ANIMATION->"animation"
+                    else->"drama-short"
+                }
+                (screen to preferences.rowOrder.indexOf(row)).takeIf{row !in preferences.hiddenRows&&eligibleSites(screen).isNotEmpty()}
+            }.minByOrNull{it.second}?.first
+            // Reserve the first requests for the first available shelf, then share slots.
+            val giveLead=lead!=null&&lead !in homeLoaded&&
+                homePages.values.none{it.items.isNotEmpty()}&&(homePages[lead]?.completedSites?:0)<2
+            val keys=homeKeys().associateWith{1}
+            if(!giveLead||lead==null)keys else{
+                val kind=if(lead==TvScreen.SERIES)ContentKind.SERIES else ContentKind.MOVIE
+                keys+(feedKey(lead,catalogPreferences.siteId,CatalogQuery(kind)) to 2)
+            }
+        }
         TvScreen.MOVIES,TvScreen.SERIES,TvScreen.DISCOVER,TvScreen.ANIMATION,TvScreen.DRAMA_SHORT->mapOf(feedKey(current.screen,catalogPreferences.siteId,screenQuery(current.screen)) to 5)
         else->emptyMap()
     }
@@ -1659,8 +1706,14 @@ class TvActivity:FragmentActivity() {
         exitWasPlaying=playback.player?.playWhenReady==true;exitOpen=true;playback.setPlaying(false)
         drawExit()
     }
+    private fun stopFromMediaButton(){
+        if(app.filmmerkezi.tv.BuildConfig.DEBUG)android.util.Log.d("FilmMediaStop","active=${::playback.isInitialized&&playback.active} exit=$exitOpen busy=$finishBusy settings=${settingsScreen!=null}")
+        if(!::playback.isInitialized||!playback.active||settingsScreen!=null||exitOpen||finishBusy)return
+        requestExit()
+    }
     private fun drawExit(message:String=""){
         val window=overlay(getString(R.string.ux_exit_title),header=SupportQr.content(this),back={resumeExit(false)})
+        if(app.filmmerkezi.tv.BuildConfig.DEBUG)android.util.Log.d("FilmMediaStop","exit window showing=${window.showing}")
         window.canDismiss={!finishBusy}
         window.update(emptyList(),listOf(
             ClassicAction("continue",getString(R.string.ux_continue)){resumeExit(true)},
@@ -1792,7 +1845,11 @@ class TvActivity:FragmentActivity() {
         if(rows==null&&grid==null)body.addView(button(getString(R.string.tv_retry)){render(current)}.also{firstContent=it})
     }
     private fun focusAboveContent(fromGrid:Boolean=false){
-        if(current.screen==TvScreen.SEARCH&&searchTabs[current.searchType]?.isShown==true){searchTabs[current.searchType]?.requestFocus();return}
+        if(fromGrid&&cardEntry?.takeIf{it.isShown&&it.isEnabled}?.requestFocus()==true)return
+        if(current.screen==TvScreen.SEARCH){
+            val target=searchTabs[current.searchType]
+            if(target?.isShown==true&&target.requestFocus())return
+        }
         if(firstContent?.isShown==true){firstContent?.requestFocus();return}
         if(fromGrid)(navigation[current.screen]?:navigation[TvScreen.HOME])?.requestFocus()else focusContent()
     }
@@ -1804,50 +1861,72 @@ class TvActivity:FragmentActivity() {
         val chips=searchTabs.values.toList()
         val query=queryView
         val header=listOfNotNull(query,findViewById<View>(R.id.tv_search_submit),findViewById(R.id.classic_search_clear),findViewById(R.id.classic_search_recent),findViewById(R.id.tv_support),findViewById(R.id.tv_nav_about))
+            .filter{it.isShown&&it.isEnabled&&it.isFocusable}
         val sites=findViewById<View>(R.id.tv_site_picker)
         val responses=body.findViewWithTag<View>("catalog:responses")?.takeIf{it.isShown}
         val filters=findViewById<View>(R.id.classic_filter)?.takeIf{it.isShown}
         val sort=findViewById<View>(R.id.classic_sort)?.takeIf{it.isShown}
         val added=body.findViewWithTag<View>("catalog:new")
         val collections=findViewById<View>(R.id.fm_collections)
-        fun go(target:View?):Boolean{target?.takeIf{it.isShown&&it.isFocusable}?.requestFocus();return true}
+        fun go(target:View?):Boolean{target?.takeIf{it.isShown&&it.isEnabled&&it.isFocusable}?.requestFocus();return true}
+        // Both header rows are laid out in the same Classic shell.
+        fun nearestInRow(row:List<View>):View?=row.minByOrNull{
+            kotlin.math.abs(it.left+it.right-focus.left-focus.right)
+        }
         fun down():Boolean{if(focus!==firstContent)contentReturn=focus;focusAboveContent();return true}
-        fun cards():Boolean{if(grid?.focusContent()!=true){if(feedAction?.isShown==true)feedAction?.requestFocus()else if(grid==null)focusContent()};return true}
+        fun cards():Boolean{
+            cardEntry=focus
+            if(grid?.focusContent()!=true){if(feedAction?.isShown==true)feedAction?.requestFocus()else if(grid==null)focusContent()}
+            return true
+        }
         // Home has Sort above Site responses; catalog/search screens have the reverse layout.
         // Follow their current on-screen positions rather than imposing a shared hard-coded order.
-        val column=listOfNotNull(sites,sort,responses).filter{it.isShown&&it.isFocusable}.sortedBy{node->IntArray(2).also{node.getLocationOnScreen(it)}[1]}
-        val tool=column.indexOf(focus)
-        if(tool>=0&&(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN)){
-            return if(key==KeyEvent.KEYCODE_DPAD_UP)go(column.getOrNull(tool-1)?:header.lastOrNull())
-            else if(tool<column.lastIndex)go(column[tool+1])else down()
+        if((focus===sites||focus===sort||focus===responses)&&
+            (key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN)){
+            val location=IntArray(2)
+            val column=listOfNotNull(sites,sort,responses).filter{it.isShown&&it.isFocusable}
+                .sortedBy{it.getLocationOnScreen(location);location[1]}
+            val tool=column.indexOf(focus)
+            if(tool>=0)return if(key==KeyEvent.KEYCODE_DPAD_UP)go(column.getOrNull(tool-1)?:header.lastOrNull())
+                else if(tool<column.lastIndex)go(column[tool+1])else down()
         }
         if(focus===query){
-            if(key==KeyEvent.KEYCODE_DPAD_DOWN)return go(navigation[current.screen]?:nav.firstOrNull())
+            if(key==KeyEvent.KEYCODE_DPAD_DOWN)return go(navigation[current.screen]?:navigation[TvScreen.HOME]?:nav.firstOrNull())
             if(key==KeyEvent.KEYCODE_DPAD_UP)return true
             if(key==KeyEvent.KEYCODE_DPAD_LEFT&&query.selectionStart==0&&query.selectionEnd==0)return true
             if(key==KeyEvent.KEYCODE_DPAD_RIGHT&&query.selectionStart==query.text.length&&query.selectionEnd==query.text.length)return go(header.getOrNull(1))
             return false
         }
         val h=header.indexOf(focus)
-        if(h>=0)return when(key){KeyEvent.KEYCODE_DPAD_LEFT->go(header.getOrNull(h-1));KeyEvent.KEYCODE_DPAD_RIGHT->go(header.getOrNull(h+1));KeyEvent.KEYCODE_DPAD_DOWN->go(if(focus.id==R.id.tv_nav_about)sites else navigation[current.screen]?:nav.firstOrNull());KeyEvent.KEYCODE_DPAD_UP->true;else->false}
+        if(h>=0)return when(key){KeyEvent.KEYCODE_DPAD_LEFT->go(header.getOrNull(h-1));KeyEvent.KEYCODE_DPAD_RIGHT->go(header.getOrNull(h+1));KeyEvent.KEYCODE_DPAD_DOWN->go(if(focus.id==R.id.tv_nav_about)sites else nearestInRow(nav));KeyEvent.KEYCODE_DPAD_UP->true;else->false}
         val n=nav.indexOf(focus)
-        if(n>=0)return when(key){KeyEvent.KEYCODE_DPAD_LEFT->go(nav.getOrNull(n-1));KeyEvent.KEYCODE_DPAD_RIGHT->go(nav.getOrNull(n+1)?:sites);KeyEvent.KEYCODE_DPAD_UP->go(query);KeyEvent.KEYCODE_DPAD_DOWN->down();else->false}
+        if(n>=0)return when(key){KeyEvent.KEYCODE_DPAD_LEFT->go(nav.getOrNull(n-1));KeyEvent.KEYCODE_DPAD_RIGHT->go(nav.getOrNull(n+1)?:sites);KeyEvent.KEYCODE_DPAD_UP->go(nearestInRow(header));KeyEvent.KEYCODE_DPAD_DOWN->down();else->false}
         if(focus===sites)return when(key){KeyEvent.KEYCODE_DPAD_LEFT->go(nav.lastOrNull());KeyEvent.KEYCODE_DPAD_RIGHT->true;else->false}
-        if(focus===responses)return key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT
+        if(focus===responses)return when(key){
+            KeyEvent.KEYCODE_DPAD_LEFT->go(chips.lastOrNull()?:filters?:nav.lastOrNull())
+            KeyEvent.KEYCODE_DPAD_RIGHT->true
+            else->false
+        }
         if(focus===filters||focus===sort)return when(key){
-            KeyEvent.KEYCODE_DPAD_UP->go(navigation[TvScreen.DISCOVER]?:nav.firstOrNull())
+            KeyEvent.KEYCODE_DPAD_UP->go(navigation[current.screen]?:navigation[TvScreen.HOME]?:nav.firstOrNull())
             KeyEvent.KEYCODE_DPAD_DOWN->down()
-            KeyEvent.KEYCODE_DPAD_LEFT->if(focus===sort&&filters!=null)go(filters)else true
+            KeyEvent.KEYCODE_DPAD_LEFT->go(if(focus===sort)filters?:chips.lastOrNull()?:collections?:added
+                else chips.lastOrNull()?:collections?:added)
             KeyEvent.KEYCODE_DPAD_RIGHT->if(focus===filters)go(sort)else true
             else->false}
         val chip=chips.indexOf(focus)
         if(chip>=0)return when(key){
-            KeyEvent.KEYCODE_DPAD_UP->go(navigation[listOf(TvScreen.HOME,TvScreen.MOVIES,TvScreen.SERIES,TvScreen.DISCOVER)[chip]]?:nav.firstOrNull())
+            KeyEvent.KEYCODE_DPAD_UP->go(contentReturn?.takeIf{it in nav}?:navigation[TvScreen.HOME]?:nav.firstOrNull())
             KeyEvent.KEYCODE_DPAD_DOWN->cards()
             KeyEvent.KEYCODE_DPAD_LEFT->go(chips.getOrNull(chip-1))
             KeyEvent.KEYCODE_DPAD_RIGHT->go(chips.getOrNull(chip+1)?:filters?:sort)
             else->false}
-        if(focus===added||focus===collections)return when(key){KeyEvent.KEYCODE_DPAD_UP->go(contentReturn?.takeIf{it.isShown}?:navigation[current.screen]?:nav.firstOrNull());KeyEvent.KEYCODE_DPAD_DOWN->cards();KeyEvent.KEYCODE_DPAD_LEFT->go(added);KeyEvent.KEYCODE_DPAD_RIGHT->go(if(focus===added)collections?:filters else filters);else->false}
+        if(focus===added||focus===collections)return when(key){KeyEvent.KEYCODE_DPAD_UP->go(contentReturn?.takeIf{it.isShown}?:navigation[current.screen]?:nav.firstOrNull());KeyEvent.KEYCODE_DPAD_DOWN->cards();KeyEvent.KEYCODE_DPAD_LEFT->go(added);KeyEvent.KEYCODE_DPAD_RIGHT->go(if(focus===added)collections?:filters?:sort else filters?:sort);else->false}
+        if(current.screen==TvScreen.HOME&&rows!=null&&(focus===heroButton||focus.id==R.id.classic_recommend)&&key==KeyEvent.KEYCODE_DPAD_DOWN){
+            cardEntry=focus
+            rows?.focusContent()
+            return true
+        }
         if(focus===feedAction)return when(key){
             KeyEvent.KEYCODE_DPAD_UP->{if(grid?.focusContent()!=true)focusAboveContent(true);true}
             KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT->true
@@ -1857,7 +1936,11 @@ class TvActivity:FragmentActivity() {
         if(rows?.move(key)==true)return true
         if(key==KeyEvent.KEYCODE_DPAD_UP){
             val inContent=findViewById<View>(R.id.tv_content)?.hasFocus()==true
-            if(inContent&&episodeGrid?.atTop()==true){findViewById<SeasonButtons>(R.id.tv_season)?.requestFocus();return true}
+            if(inContent&&episodeGrid?.atTop()==true){
+                if(findViewById<SeasonButtons>(R.id.tv_season)?.requestFocus()!=true)
+                    go(findViewById<View>(R.id.tv_play_action)?:firstContent)
+                return true
+            }
             if(inContent&&(grid?.atTop()==true||episodeGrid?.atTop()==true||rows?.atTop()==true)){focusAboveContent(true);return true}
             if(current.screen==TvScreen.LIVE_TV&&focus is android.widget.ListView){
                 if(focus.selectedItemPosition>0)return false
@@ -1889,7 +1972,15 @@ class TvActivity:FragmentActivity() {
         }
         // Open on release: the same Back key's UP must not immediately dismiss the new dialog.
         if(playback.active&&event.keyCode==KeyEvent.KEYCODE_BACK){if(event.action==KeyEvent.ACTION_UP)onBackPressed();return true}
-        if(playback.active&&event.keyCode==KeyEvent.KEYCODE_MEDIA_STOP&&event.action==KeyEvent.ACTION_DOWN){onBackPressed();return true}
+        if(playback.active&&event.keyCode==KeyEvent.KEYCODE_MEDIA_STOP){
+            if(event.action==KeyEvent.ACTION_UP&&!event.isCanceled)stopFromMediaButton()
+            return true
+        }
+        if(playback.active&&(event.keyCode==KeyEvent.KEYCODE_MEDIA_REWIND||event.keyCode==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)){
+            if(event.action==KeyEvent.ACTION_DOWN&&!exitOpen&&!finishBusy)seekFromMediaButton(event.keyCode==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            return true
+        }
+        if(exitOpen&&classicOverlay?.handleDirectional(event)==true)return true
         if(playback.active&&!exitOpen&&!finishBusy&&classicOverlay?.showing!=true&&dialog?.isShowing!=true&&playerControls?.handleDirectional(event)==true)return true
         if(playback.active&&event.action==KeyEvent.ACTION_DOWN){
             if(exitOpen||finishBusy)return true
@@ -2083,29 +2174,33 @@ class TvActivity:FragmentActivity() {
     }
     private fun askAppExit(){
         if(!settings.value.exitConfirmation){finish();return}
-        dialog=ClassicDialog.Builder(this).header(SupportQr.content(this)).setMessage(R.string.tv_exit_message).setPositiveButton(R.string.tv_exit){_,_->finish()}
+        dialog=ClassicDialog.Builder(this).header(SupportQr.content(this),compact=true)
+            .setMessage(R.string.tv_exit_message).setPositiveButton(R.string.tv_exit){_,_->finish()}
             .setNegativeButton(R.string.tv_cancel,null).create().also{it.setOnDismissListener{navigation[TvScreen.HOME]?.requestFocus()};it.show()}
     }
     override fun onKeyDown(key:Int,event:KeyEvent):Boolean {
         if(settingsScreen!=null)return super.onKeyDown(key,event)
         if(!playback.active&&(pendingCheckpoint!=null||entryBusy)&&key==KeyEvent.KEYCODE_MEDIA_STOP){cancelEntry();return true}
-        if(playback.active&&key==KeyEvent.KEYCODE_MEDIA_STOP){onBackPressed();return true}
         val p=playback.player
         if(adultBlocked&&playback.active&&key in listOf(KeyEvent.KEYCODE_MEDIA_PLAY,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))return true
         if(playback.active&&p!=null)when(key){
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE->{if(p.playWhenReady)p.pause()else p.play();return true}
             KeyEvent.KEYCODE_MEDIA_PLAY->{p.play();return true}
             KeyEvent.KEYCODE_MEDIA_PAUSE->{p.pause();return true}
-            KeyEvent.KEYCODE_MEDIA_STOP->{onBackPressed();return true}
-            KeyEvent.KEYCODE_MEDIA_REWIND->{p.seekTo((p.currentPosition-settings.value.player.seekSeconds*1000L).coerceAtLeast(0));return true}
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD->{p.seekTo((p.currentPosition+settings.value.player.seekSeconds*1000L).coerceAtMost(if(p.duration>0)p.duration else Long.MAX_VALUE));return true}
         }
         return super.onKeyDown(key,event)
+    }
+    private fun seekFromMediaButton(forward:Boolean){
+        val p=playback.player?:return
+        if(!p.isCurrentMediaItemSeekable)return
+        val step=settings.value.player.seekSeconds*1000L
+        p.seekTo((p.currentPosition+if(forward)step else -step).coerceIn(0,if(p.duration>0)p.duration else Long.MAX_VALUE))
     }
     override fun onStart(){super.onStart();foreground=true;if(settingsScreen!=null)return;if(started&&!playback.active){if(!setupShowing)render(current)}else if(started&&playback.active){playingCard?.let{startSourceUpdates(it,sourceOptions.values.toList(),sourceRevision)}};started=true;if(android.os.Build.VERSION.SDK_INT>=24)playback.resumePlayback()}
     @Suppress("DEPRECATION")
     override fun onWindowFocusChanged(hasFocus:Boolean){
         super.onWindowFocusChanged(hasFocus)
+        if(hasFocus&&!exitOpen&&settingsScreen==null)playerControls?.restorePanelFocus()
         if(hasFocus)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
     }
     override fun onResume(){super.onResume();foreground=true;if(android.os.Build.VERSION.SDK_INT<=23)playback.resumePlayback()

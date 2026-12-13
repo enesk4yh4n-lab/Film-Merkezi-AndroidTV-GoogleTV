@@ -175,6 +175,7 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
         when(route.page){
             UpdatePage.REPOSITORIES->repositories()
             UpdatePage.ADVANCED->{open();technical()}
+            UpdatePage.CATALOG->if(manager.store.repositoryCount==0)addRepository()else open()
             else->{
                 open()
                 if(route.page==UpdatePage.APPLICATION){
@@ -223,9 +224,7 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
     private fun installKeys(keys:List<String>,parent:()->Unit=if(setupExit!=null)::addPlugins else ::open,focusKey:String="install-selected")=prepareInstall(parent,focusKey,oneClick=setupInstalled!=null){
         val catalog=manager.catalog();val choices=catalog.plugins.filter{it.key in keys&&it.compatible&&!it.ready&&(it.fresh||it.update)}
             require(choices.isNotEmpty()){s(R.string.hub_selection_changed)}
-            val all=linkedMapOf<String,PackageInstaller.Candidate>();for(plugin in choices)for(candidate in installer.plan(plugin.repository,plugin.entry.id)){
-                val old=all[candidate.identity];require(old==null||old.manifest.version==candidate.manifest.version){s(R.string.updates_error_conflict)};all[candidate.identity]=candidate
-            };all.values.toList()
+            installer.planBatch(choices.map{it.repository to it.entry.id},s(R.string.updates_error_conflict))
     }
     private fun technical(){
         if(!homeShowing)open()
@@ -464,9 +463,9 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
         if(manager.pluginRestartState()!=PluginRestartState.READY)return
         manager.restartPromptShown=true
         display(pluginRestartDialog(activity,restart={if(idle())launchWork{
-                if(!manager.applyPreparedPlugins()){open();return@launchWork}
-                setupApplied?.invoke()
-                try{DistributionRestart.run(activity)}catch(e:Exception){manager.restartPromptShown=false;throw e}
+                try {
+                    if (!DistributionRestart.applyPlugins(activity, manager) { setupApplied?.invoke() }) open()
+                } catch(e:Exception){manager.restartPromptShown=false;throw e}
             }},later={setupInstalled?.invoke()?:open()}))
     }
     private fun installedPlugin(group:PluginGroup){val p=show(pluginCode(group.current.module.id),::open,group.key)
@@ -518,43 +517,68 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
             ClassicAction("cancel",s(R.string.tv_cancel)){back()},ClassicAction("address",s(R.string.updates_add_address)){back();address()})
         p.update(emptyList(),actions=loadingActions,message=activity.getString(R.string.updates_searching,term))
         if(setupSkip!=null)p.requestKey("address")else p.focusFirst()
-        searchWork=scope.launch {
-            try {
-                val result=withContext(Dispatchers.IO){manager.search(term,user,page,refresh)}
-                if(token!=generation)return@launch
-                p.loading(false)
-                val known=manager.repositories().map{it.getString("url")}.toSet()
-                val rows=result.items.map{r->ClassicRow(r.fullName,r.fullName,
-                    (if(r.iptv>0)activity.getString(R.string.live_repository_package_count,r.iptv)
-                    else activity.getString(R.string.updates_search_package_counts,r.sites,r.resolvers))+
-                    (if(r.address in known)" · "+s(R.string.updates_repository_added)else "")+
-                    r.description.takeIf{it.isNotBlank()}?.let{"\n$it"}.orEmpty())}+buildList{
-                    if(page>1)add(ClassicRow("previous",s(R.string.updates_search_previous)))
-                    if(result.next)add(ClassicRow("next",s(R.string.updates_search_next)))
-                }
-                val message=buildList{
-                    add(activity.getString(R.string.updates_search_summary,result.query,page,result.items.size))
-                    if(result.items.isEmpty())add(s(R.string.updates_no_search_results))
-                    if(result.incomplete)add(s(R.string.updates_search_incomplete))
-                    if(result.verificationFailures>0)add(activity.getString(R.string.updates_search_unverified,result.verificationFailures))
-                }.joinToString("\n")
-                val promote=waitingOnDefaultFocus()
-                p.update(rows,actions=listOf(
-                    ClassicAction("edit",s(R.string.updates_search_edit)){editSearch(result.query,user)},
-                    ClassicAction("refresh",s(R.string.updates_search_retry)){results(result.query,user,page,true)},
-                    addressAction
-                )+setupActions,message=message){key->when(key){
-                    "previous"->results(result.query,user,page-1)
-                    "next"->results(result.query,user,page+1)
-                    else->launchWork{p.loading(true);try{val candidate=result.items.single{it.fullName==key};trust(withContext(Dispatchers.IO){manager.probe(candidate.address)})}finally{if(token==generation)p.loading(false)}}
-                }}
-                if(promote)result.items.firstOrNull()?.let{p.requestKey(it.fullName)}
-            }catch(e:CancellationException){if(token==generation)p.loading(false);throw e}
-            catch(e:Exception){if(token==generation){val promote=waitingOnDefaultFocus();p.loading(false);p.update(emptyList(),actions=listOf(
-                ClassicAction("retry",s(R.string.updates_search_retry)){results(term,user,page,true)},
-                ClassicAction("edit",s(R.string.updates_search_edit)){editSearch(term,user)},
+        fun render(result:RepositorySearchPage,searching:Boolean=false){
+            p.loading(searching)
+            val known=manager.repositories().map{it.getString("url")}.toSet()
+            val rows=result.items.map{r->ClassicRow(r.fullName,r.fullName,
+                (if(r.iptv>0)activity.getString(R.string.live_repository_package_count,r.iptv)
+                else activity.getString(R.string.updates_search_package_counts,r.sites,r.resolvers))+
+                (if(r.address in known)" · "+s(R.string.updates_repository_added)else "")+
+                r.description.takeIf{it.isNotBlank()}?.let{"\n$it"}.orEmpty())}+buildList{
+                if(page>1)add(ClassicRow("previous",s(R.string.updates_search_previous)))
+                if(result.next)add(ClassicRow("next",s(R.string.updates_search_next)))
+            }
+            val message=buildList{
+                add(activity.getString(R.string.updates_search_summary,result.query,page,result.items.size))
+                if(result.items.isEmpty())add(s(R.string.updates_no_search_results))
+                if(result.incomplete)add(s(R.string.updates_search_incomplete))
+                if(result.verificationFailures>0)add(activity.getString(R.string.updates_search_unverified,result.verificationFailures))
+            }.joinToString("\n")
+            val promote=waitingOnDefaultFocus()
+            p.update(rows,actions=listOf(
+                ClassicAction("edit",s(R.string.updates_search_edit)){editSearch(result.query,user)},
+                ClassicAction("refresh",s(R.string.updates_search_retry)){results(result.query,user,page,true)},
                 addressAction
-            )+setupActions,message=activity.getString(R.string.updates_search_failed,e.message?:e.javaClass.simpleName));if(promote)p.requestKey("retry")}}
+            )+setupActions,message=message){key->when(key){
+                "previous"->results(result.query,user,page-1)
+                "next"->results(result.query,user,page+1)
+                else->launchWork{p.loading(true);try{val candidate=result.items.single{it.fullName==key};trust(withContext(Dispatchers.IO){manager.probe(candidate.address)})}finally{if(token==generation)p.loading(false)}}
+            }}
+            if(promote)result.items.firstOrNull()?.let{p.requestKey(it.fullName)}
+        }
+        searchWork=scope.launch {
+            var starter:app.filmmerkezi.tv.updates.RepositorySearchResult?=null
+            var normal:RepositorySearchPage?=null
+            var failed=false
+            fun combined():RepositorySearchPage {
+                val base=normal?:RepositorySearchPage(term,user,page,emptyList(),incomplete=failed)
+                return base.copy(items=(listOfNotNull(starter)+base.items).distinctBy{it.fullName})
+            }
+            val fast=if(setupSkip!=null&&!user&&page==1&&term==RepositoryDiscovery.DEFAULT_QUERY)launch {
+                try{
+                    starter=withContext(Dispatchers.IO){manager.setupRepositoryCandidate()}
+                    if(token==generation&&starter!=null)render(combined(),normal==null&&!failed)
+                }catch(e:CancellationException){throw e}catch(_:Exception){ /* GitHub search still runs. */ }
+            }else null
+            try {
+                normal=withContext(Dispatchers.IO){manager.search(term,user,page,refresh)}
+                if(token==generation)render(combined())
+            }catch(e:CancellationException){if(token==generation)p.loading(false);throw e}
+            catch(e:Exception){
+                failed=true
+                if(token==generation){
+                    if(starter!=null)render(combined())
+                    else {
+                        val promote=waitingOnDefaultFocus()
+                        p.loading(false)
+                        p.update(emptyList(),actions=listOf(
+                            ClassicAction("retry",s(R.string.updates_search_retry)){results(term,user,page,true)},
+                            ClassicAction("edit",s(R.string.updates_search_edit)){editSearch(term,user)},addressAction
+                        )+setupActions,message=activity.getString(R.string.updates_search_failed,e.message?:e.javaClass.simpleName))
+                        if(promote&&fast?.isActive!=true)p.requestKey("retry")
+                    }
+                }
+            }
         }
     }
 }
@@ -566,6 +590,18 @@ internal fun pluginRestartDialog(activity:Activity,restart:()->Unit,later:(()->U
 
 /** Restart is independent of update-page construction, including after a data import. */
 internal object DistributionRestart {
+    suspend fun applyPlugins(activity: Activity, manager: DistributionManager, applied: () -> Unit = {}): Boolean {
+        val progress = RestartProgress.show(activity)
+        try {
+            if (!manager.applyPreparedPlugins()) return false
+            applied()
+            run(activity)
+            return true
+        } finally {
+            progress.dismiss()
+        }
+    }
+
     suspend fun run(activity:Activity){
         (activity as? TvActivity)?.quiesceForDistribution()
         ModuleRuntime.stop()

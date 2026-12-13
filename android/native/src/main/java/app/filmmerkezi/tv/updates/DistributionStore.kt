@@ -27,9 +27,11 @@ class DistributionStore(context:Context,name:String="distribution") {
     }else empty()}}catch(e:Exception){failure=e.message?:"Güncelleme kaydı okunamadı; dosya korundu";empty()}
     private fun empty()=JSONObject().put("schemaVersion",1).put("repositories",JSONObject()).put("packages",JSONObject())
     fun snapshot()=JSONObject(current.toString())
+    internal fun packageSnapshot()=JSONObject(current.getJSONObject("packages").toString())
     internal fun diskSnapshot()=diskLocked{JSONObject(file.openRead().use{it.readBytes().toString(Charsets.UTF_8)})}
     val repositoryCount get()=current.getJSONObject("repositories").length()
     val restartRequired get()=current.optBoolean("needsBoot")||current.optBoolean("bootPending")
+    internal val bootVerificationPending get()=current.optBoolean("bootPending")
     internal val hasInstallJob get()=(current.optJSONObject("installJob")?.length()?:0)>0
     suspend fun commit(change:(JSONObject)->Unit)=lock.withLock{
         check(failure==null){failure.orEmpty()};val next=snapshot();change(next);val bytes=next.toString().toByteArray(Charsets.UTF_8);require(bytes.size<=2*1024*1024)

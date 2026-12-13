@@ -75,6 +75,16 @@ class UserIptvParserTest {
         }
     }
 
+    @Test fun liveManifestReadAcceptsOneMiBAndRejectsAnAdditionalByte() {
+        val oneMiB = 1_048_576
+        val limit = UserIptvNetwork.liveManifestLimit
+        assertEquals(oneMiB, limit)
+        assertEquals(oneMiB, UserIptvNetwork.read(ByteArrayInputStream(ByteArray(oneMiB)), limit).size)
+        assertThrows(IOException::class.java) {
+            UserIptvNetwork.read(ByteArrayInputStream(ByteArray(oneMiB + 1)), limit)
+        }
+    }
+
     @Test fun xmlTvUsesOffsetMatchesIdsAndRejectsExternalEntities() {
         val from = requireNotNull(UserIptvParser.time("202612111729 +0300"))
         assertEquals(from, UserIptvParser.time("20261211142900 Z"))

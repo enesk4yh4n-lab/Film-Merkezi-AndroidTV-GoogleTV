@@ -20,12 +20,16 @@ internal class CatalogVisit(@Volatile var visible:Boolean,val refresh:Boolean=fa
 
 /** The visible catalog gets the first free slot. Playback can park all catalog reads. */
 internal class CatalogQueue(private val capacity:Int=2){
-    private class Ticket(val visit:CatalogVisit?)
+    private class Ticket(val visit:CatalogVisit?,val coldProvider:String?)
     private val lock=Any()
     private val waiting=mutableListOf<Ticket>()
     private val revision=MutableStateFlow(0L)
     private var grants=0L
+    private val providerGrants=LinkedHashMap<String,Long>()
+    private val activeProviders=mutableMapOf<String,Int>()
     private val order=compareBy<Ticket>{if(it.visit?.visible==true)it.visit.priority else 0}
+        .thenBy{-(activeProviders[it.coldProvider]?:0)}
+        .thenByDescending{it.coldProvider?.let(providerGrants::get)?:0L}
         .thenByDescending{it.visit?.lastGrant?:0L}
     private var active=0
     private var paused=false
@@ -42,16 +46,16 @@ internal class CatalogQueue(private val capacity:Int=2){
         parked.forEach{it.cancel(PlaybackPriority())}
     }
 
-    suspend fun <T> withSlot(block:suspend()->T):T {
+    suspend fun <T> withSlot(coldProvider:String?=null,block:suspend()->T):T {
         while(true){
-            try{return runSlot(block)}
+            try{return runSlot(coldProvider,block)}
             catch(_:PlaybackPriority){currentCoroutineContext().ensureActive()}
         }
     }
 
-    private suspend fun <T> runSlot(block:suspend()->T):T {
+    private suspend fun <T> runSlot(coldProvider:String?,block:suspend()->T):T {
         val context=currentCoroutineContext()
-        val ticket=Ticket(context[CatalogVisit])
+        val ticket=Ticket(context[CatalogVisit],coldProvider)
         var granted=false
         synchronized(lock){waiting.add(ticket)}
         try{
@@ -60,7 +64,14 @@ internal class CatalogQueue(private val capacity:Int=2){
                 val seen=synchronized(lock){
                     val next=waiting.maxWithOrNull(order)
                     if(!paused&&active<capacity&&next===ticket){
-                        ticket.visit?.lastGrant=++grants
+                        val grant=++grants
+                        ticket.visit?.lastGrant=grant
+                        coldProvider?.let{site->
+                            providerGrants.remove(site)
+                            providerGrants[site]=grant
+                            if(providerGrants.size>64)providerGrants.remove(providerGrants.keys.first())
+                            activeProviders[site]=(activeProviders[site]?:0)+1
+                        }
                         waiting.remove(ticket);active++;granted=true;revision.value++
                     }
                     revision.value
@@ -75,7 +86,13 @@ internal class CatalogQueue(private val capacity:Int=2){
             }
         }finally{
             synchronized(lock){
-                if(granted)active-- else waiting.remove(ticket)
+                if(granted){
+                    active--
+                    coldProvider?.let{site->
+                        val remaining=activeProviders.getValue(site)-1
+                        if(remaining==0)activeProviders.remove(site)else activeProviders[site]=remaining
+                    }
+                }else waiting.remove(ticket)
                 revision.value++
             }
         }

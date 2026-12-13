@@ -114,11 +114,24 @@ internal class TvPlayerControls(private val activity:Activity,private val view:P
         return true
     }
     fun handleBack():Boolean{if(overlay?.showing==true){overlay?.close();return true};return false}
+    private var panelReturnButton:Int?=null
+    fun restorePanelFocus(){
+        val button=panelReturnButton?:return
+        if(!view.hasWindowFocus()||overlay?.showing==true)return
+        if(view.findViewById<View>(button)?.requestFocus()==true)panelReturnButton=null
+    }
     private fun panel(title:Int,button:Int){
-        feedback.hide();overlay?.close();view.controllerShowTimeoutMs=0
-        overlay=ClassicOverlay(activity,activity.getString(title),true,view.findViewById(button),media={event->
+        feedback.hide();overlay?.close();panelReturnButton=null;view.controllerShowTimeoutMs=0
+        overlay=ClassicOverlay(activity,activity.getString(title),true,media={event->
             if(event.keyCode in listOf(KeyEvent.KEYCODE_MEDIA_PLAY,KeyEvent.KEYCODE_MEDIA_PAUSE,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_STOP,KeyEvent.KEYCODE_MEDIA_REWIND,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,KeyEvent.KEYCODE_MEDIA_NEXT,KeyEvent.KEYCODE_MEDIA_PREVIOUS))activity.dispatchKeyEvent(event)else false
-        }).also{window->window.onClosed={if(overlay===window){overlay=null;handler.removeCallbacks(refreshTask);applySettings();view.showController()}}}
+        }).also{window->window.onClosed={if(overlay===window){
+            overlay=null
+            panelReturnButton=button
+            handler.removeCallbacks(refreshTask)
+            applySettings()
+            view.showController()
+            view.post{restorePanelFocus()}
+        }}}
         handler.removeCallbacks(refreshTask);handler.postDelayed(refreshTask,500)
     }
     private var sourceFailureMessage=""
@@ -388,6 +401,6 @@ internal class TvPlayerControls(private val activity:Activity,private val view:P
             try{prefs.repository.update(change);done()}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){android.widget.Toast.makeText(activity,R.string.settings_saved_error,android.widget.Toast.LENGTH_LONG).show()}
         }
     }
-    override fun close(){subtitleJob?.cancel();previewJob?.cancel();lastPreview=null;feedback.close();seekSteps.reset();directSteps.reset();directTarget=null;handler.removeCallbacks(refreshTask);overlay?.close();overlay=null}
+    override fun close(){subtitleJob?.cancel();previewJob?.cancel();lastPreview=null;feedback.close();seekSteps.reset();directSteps.reset();directTarget=null;handler.removeCallbacks(refreshTask);val panel=overlay;overlay=null;panelReturnButton=null;panel?.close()}
     internal fun overlayForTest()=overlay
 }

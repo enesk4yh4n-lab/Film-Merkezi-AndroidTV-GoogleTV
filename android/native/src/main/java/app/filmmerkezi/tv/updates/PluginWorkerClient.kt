@@ -23,33 +23,56 @@ class PluginWorkerClient(private val context:Context,private val manager:Distrib
             override fun onBindingDied(name:ComponentName){connected=null;pid=0;ready.completeExceptionally(IllegalStateException("Eklenti süreci kapandı"))}
         };connection=conn
         withContext(Dispatchers.Main){check(context.bindService(Intent(context,PluginWorkerService::class.java),conn,Context.BIND_AUTO_CREATE)){"Eklenti süreci başlatılamadı"}}
-        val b=withTimeout(10000){ready.await()};withContext(Dispatchers.IO){val data=Parcel.obtain();val reply=Parcel.obtain();try{data.writeInterfaceToken(PluginWorkerService.TOKEN);b.transact(PluginWorkerService.PID,data,reply,0);reply.readException();pid=reply.readInt()}finally{data.recycle();reply.recycle()}};b
+        val b=withTimeoutOrNull(10000){ready.await()}?:run{
+            stop()
+            throw DataFailure(FailureKind.TIMEOUT,"Eklenti süreci zamanında bağlanamadı","plugin")
+        }
+        withContext(Dispatchers.IO){val data=Parcel.obtain();val reply=Parcel.obtain();try{data.writeInterfaceToken(PluginWorkerService.TOKEN);b.transact(PluginWorkerService.PID,data,reply,0);reply.readException();pid=reply.readInt()}finally{data.recycle();reply.recycle()}};b
     }
     suspend fun verifyBoot(){
         health.withLock{
-            if(manager.store.snapshot().optBoolean("bootPending")){
-                try{val all=manager.store.snapshot().getJSONObject("packages");for(key in all.keys()){
+            if(manager.store.bootVerificationPending){
+                val started=SystemClock.elapsedRealtime()
+                var moduleCode=""
+                try{val all=manager.store.packageSnapshot();var checked=0;for(key in all.keys()){
                     val entry=all.getJSONObject(key)
                     if(!entry.optBoolean("enabled",true))continue
                     val m=UpdateProtocol.module(entry.getString("manifest").toByteArray())
+                    moduleCode=m.id
+                    checked++
                     if(m.type=="iptv"){LiveChannels.verified(manager,m,key);continue}
                     val spec=m.site?:Sites.known.firstOrNull()?.let(PluginWire::site)?:JSONObject().put("id","probe").put("name","Probe").put("base","https://example.com")
-                    request(key,"describe",JSONObject().put("site",spec),10000)
-                };PackageInstaller(manager).accept()}
+                    val payload=JSONObject().put("site",spec)
+                    verifyPluginStartup(reconnect=::stop) {
+                        request(key,"describe",payload,10000)
+                    }
+                };PackageInstaller(manager).accept()
+                    if(app.filmmerkezi.tv.BuildConfig.DEBUG)
+                        android.util.Log.d("FilmMerkeziBoot","Verified $checked packages in ${SystemClock.elapsedRealtime()-started} ms")
+                }
                 catch(e:CancellationException){throw e}
-                catch(e:Exception){PackageInstaller(manager).recover();stop();ModuleRuntime.register(manager.store.snapshot());throw DataFailure(FailureKind.PARSE,"Eklenti seti başlatılamadı; önceki sete dönüldü. Uygulamayı yeniden açın.","plugin",cause=e)}
+                catch(e:Exception){
+                    val kind=(e as? DataFailure)?.kind?:FailureKind.PARSE
+                    val failure=DataFailure(kind,"Eklenti başlatılamadı (${moduleCode.uppercase()}); önceki sete dönüldü.","plugin",cause=e)
+                    android.util.Log.w("FilmMerkeziBoot","$moduleCode: ${kind.name}, ${e.javaClass.simpleName}")
+                    manager.recordIssue(failure)
+                    PackageInstaller(manager).recover()
+                    stop()
+                    ModuleRuntime.register(manager.store.snapshot())
+                    throw failure
+                }
             }
         }
     }
     suspend fun call(siteId:String,type:String,operation:String,payload:JSONObject):JSONObject {
         verifyBoot()
-        val all=manager.store.snapshot().getJSONObject("packages");val sites=all.keys().asSequence().filter{key->val m=UpdateProtocol.module(all.getJSONObject(key).getString("manifest").toByteArray());m.type=="site"&&m.site!!.getString("id")==siteId}.toList()
-        val owner=sites.singleOrNull()?:throw DataFailure(FailureKind.UNSUPPORTED,"Bu site için eklenti kurun: $siteId","plugin")
-        val ownerModule=UpdateProtocol.module(all.getJSONObject(owner).getString("manifest").toByteArray())
+        val all=manager.store.packageSnapshot()
+        val owners=all.keys().asSequence().map{key->key to UpdateProtocol.module(all.getJSONObject(key).getString("manifest").toByteArray())}
+            .filter{(_,module)->module.type=="site"&&module.site!!.getString("id")==siteId}
+        val (owner,ownerModule)=owners.singleOrNull()?:throw DataFailure(FailureKind.UNSUPPORTED,"Bu site için eklenti kurun: $siteId","plugin")
         val identity=if(type=="site"||ownerModule.unified)owner else{
-            val m=UpdateProtocol.module(all.getJSONObject(owner).getString("manifest").toByteArray())
             val fields=payload.optJSONObject("option")?.optJSONObject("fields");val requested=fields?.optString("_resolverId").orEmpty()
-            val d=(if(requested.isBlank())m.dependencies.firstOrNull()else m.dependencies.singleOrNull{it.id==requested&&(fields?.optString("_resolverPublisher").isNullOrBlank()||it.publisher==fields!!.getString("_resolverPublisher"))})?:throw DataFailure(FailureKind.UNSUPPORTED,"Bildirilen çözümleyici bağımlılığı yok","plugin");d.publisher+"/"+d.id
+            val d=(if(requested.isBlank())ownerModule.dependencies.firstOrNull()else ownerModule.dependencies.singleOrNull{it.id==requested&&(fields?.optString("_resolverPublisher").isNullOrBlank()||it.publisher==fields!!.getString("_resolverPublisher"))})?:throw DataFailure(FailureKind.UNSUPPORTED,"Bildirilen çözümleyici bağımlılığı yok","plugin");d.publisher+"/"+d.id
         }
         return request(identity,operation,payload,if(operation=="episodes")65000 else 35000)
     }
@@ -89,6 +112,19 @@ class PluginWorkerClient(private val context:Context,private val manager:Distrib
     fun stop(){val previousPid=pid;pid=0;connected=null;connection?.let{runCatching{context.unbindService(it)}};connection=null;if(previousPid>0&&previousPid!=android.os.Process.myPid())android.os.Process.killProcess(previousPid)}
 }
 
+/** An interrupted worker can be restarted once. A failed plugin check must still reach rollback. */
+internal suspend fun verifyPluginStartup(reconnect:()->Unit,probe:suspend ()->Unit){
+    try {
+        probe()
+    } catch(e:Exception) {
+        if(e !is DeadObjectException && !(e is DataFailure &&
+            (e.kind==FailureKind.TIMEOUT||e.kind==FailureKind.NETWORK)))throw e
+        currentCoroutineContext().ensureActive()
+        reconnect()
+        probe()
+    }
+}
+
 object ModuleRuntime {
     @Volatile private var prepared=false
     private var client:PluginWorkerClient?=null
@@ -113,5 +149,6 @@ object ModuleRuntime {
         state.optJSONArray("knownSites")?.let{a->Sites.remember((0 until a.length()).map{PluginWire.site(a.getJSONObject(it))})}
     }
     fun stop(){client?.stop()}
+    internal suspend fun awaitReady(){client?.verifyBoot()}
     fun trim(){client?.trim()}
 }

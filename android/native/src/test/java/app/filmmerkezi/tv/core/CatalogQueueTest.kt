@@ -5,6 +5,65 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class CatalogQueueTest {
+    @Test fun firstCardArrivesBeforeBlockedProviderCompletes() = runBlocking {
+        suspend fun firstCard(spreadColdRequests: Boolean): Pair<Long, Boolean> = coroutineScope {
+            val queue = CatalogQueue()
+            val movies = CatalogVisit(true)
+            val series = CatalogVisit(true)
+            val release = CompletableDeferred<Unit>()
+            val firstCard = CompletableDeferred<Unit>()
+            var duplicateFinished = false
+            fun start(provider: String, visit: CatalogVisit, action: suspend () -> Unit) =
+                launch(visit, start = CoroutineStart.UNDISPATCHED) {
+                    queue.withSlot(provider.takeIf { spreadColdRequests }, action)
+                }
+            val startTime = System.nanoTime()
+            val slow = start("slow", movies) { release.await() }
+            val busy = start("busy", movies) { delay(80) }
+            val duplicate = start("slow", series) { delay(500); duplicateFinished = true }
+            val fast = start("fast", movies) { delay(30); firstCard.complete(Unit) }
+            val result = try {
+                withTimeout(3000) { firstCard.await() }
+                (System.nanoTime() - startTime) / 1_000_000 to duplicateFinished
+            } finally {
+                release.complete(Unit)
+                listOf(slow, busy, duplicate, fast).joinAll()
+            }
+            result
+        }
+        val (oldMillis, waitedBefore) = firstCard(false)
+        val (newMillis, waitedAfter) = firstCard(true)
+        println("Controlled first card: previous=${oldMillis}ms, current=${newMillis}ms")
+        assertEquals(true, waitedBefore)
+        assertEquals(false, waitedAfter)
+    }
+
+    @Test fun coldShelvesGiveUntestedProviderAFreeSlotBeforeRepeatingSlowProvider() = runBlocking {
+        val queue = CatalogQueue()
+        val release = CompletableDeferred<Unit>()
+        val firstResult = CompletableDeferred<String>()
+        val movies = CatalogVisit(true)
+        val series = CatalogVisit(true)
+        val started = kotlinx.coroutines.channels.Channel<String>(2)
+        fun request(name: String, provider: String, visit: CatalogVisit, wait: Boolean = false) =
+            launch(visit, start = CoroutineStart.UNDISPATCHED) {
+                queue.withSlot(provider) {
+                    if (wait) {
+                        started.send(name)
+                        release.await()
+                    } else firstResult.complete(name)
+                }
+            }
+        val slow = request("slow movies", "slow", movies, wait = true)
+        val control = request("busy", "busy", movies, wait = true)
+        val duplicate = request("slow series", "slow", series)
+        val fast = request("fast movies", "fast", movies)
+        assertEquals(setOf("slow movies", "busy"), withTimeout(3000) { setOf(started.receive(),started.receive()) })
+        control.cancelAndJoin()
+        assertEquals("fast movies", withTimeout(3000) { firstResult.await() })
+        release.complete(Unit)
+        withTimeout(3000) { listOf(slow, duplicate, fast).joinAll() }
+    }
     @Test fun playbackCancelsInFlightReadAndOnlyRestartsItOnReturn()=runBlocking{
         val queue=CatalogQueue()
         val first=CompletableDeferred<Unit>()

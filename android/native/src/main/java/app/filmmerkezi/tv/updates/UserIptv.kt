@@ -43,6 +43,7 @@ internal data class IptvState(
 )
 
 internal object UserIptvNetwork {
+    const val liveManifestLimit = 1024 * 1024
     // This client has no eklenti cookies, credentials, interceptors or shared CDN policy.
     val client = OkHttpClient.Builder().followRedirects(true).followSslRedirects(false)
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(14, TimeUnit.SECONDS)
@@ -537,7 +538,12 @@ internal class UserIptv(
             }
         }
 
-    suspend fun save(input: IptvList) = withContext(Dispatchers.IO) {
+    suspend fun save(input: IptvList) = saveList(input, null)
+
+    suspend fun importFile(input: IptvList, body: String) =
+        saveList(input.copy(address = "", document = importedFile), body)
+
+    private suspend fun saveList(input: IptvList, importedBody: String?) = withContext(Dispatchers.IO) {
         load()
         val old = mutable.value.lists.firstOrNull { it.id == input.id }
         val edited = input.copy(name = input.name.trim(), address = input.address.trim(), guideAddress = input.guideAddress.trim())
@@ -545,9 +551,10 @@ internal class UserIptv(
         if (edited.xtream != null) require(edited.document.isEmpty() && XtreamIptv.server(edited.address) != null)
         else if (edited.document.isEmpty()) require(UserIptvNetwork.address(edited.address) != null)
         if (edited.guideAddress.isNotEmpty()) require(UserIptvNetwork.address(edited.guideAddress) != null)
-        val bodyChanged = old == null || old.address != edited.address || old.document != edited.document || old.xtream != edited.xtream
+        val bodyChanged = importedBody != null || old == null || old.address != edited.address ||
+            old.document != edited.document || old.xtream != edited.xtream
         val guideChanged = bodyChanged || old.guideAddress != edited.guideAddress
-        transact(old, edited, bodyChanged, guideChanged)
+        transact(old, edited, bodyChanged, guideChanged, importedBody)
     }
 
     suspend fun refresh(force: Boolean, listIds: Set<String>? = null): Boolean = coroutineScope {
@@ -589,7 +596,8 @@ internal class UserIptv(
         transact(entry, entry, true, true)
     }
 
-    private suspend fun transact(old: IptvList?, input: IptvList, refreshPlaylist: Boolean, refreshGuide: Boolean): Unit =
+    private suspend fun transact(old: IptvList?, input: IptvList, refreshPlaylist: Boolean, refreshGuide: Boolean,
+        importedBody: String? = null): Unit =
         withContext(Dispatchers.IO) {
             val obtained = access.withLock { running.add(input.id) }
             if (!obtained) {
@@ -606,7 +614,9 @@ internal class UserIptv(
                     val (bytes, finalUrl) = UserIptvNetwork.fetchBytes(url, limit, client)
                     return UserIptvNetwork.uncompress(bytes, limit) to finalUrl
                 }
-                val (body, base) = if (!refreshPlaylist) input.playlist to null else if (xtreamServer != null) {
+                val (body, base) = if (importedBody != null) importedBody to null
+                else if (!refreshPlaylist || input.document == importedFile) input.playlist to null
+                else if (xtreamServer != null) {
                     XtreamIptv.playlist(xtreamServer, requireNotNull(input.xtream)) to xtreamServer
                 } else if (input.document.isNotEmpty()) {
                     val uri = Uri.parse(input.document)
@@ -721,6 +731,7 @@ internal class UserIptv(
     }
 
     companion object {
+        private const val importedFile = "iptv:imported-file"
         private const val storeLimit = 10 * 1024 * 1024
         @Volatile private var instance: UserIptv? = null
         fun get(context: Context) = instance ?: synchronized(this) {

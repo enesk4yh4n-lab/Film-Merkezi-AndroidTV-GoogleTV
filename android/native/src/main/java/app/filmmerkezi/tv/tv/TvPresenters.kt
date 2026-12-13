@@ -141,8 +141,16 @@ class TvRowsFragment:RowsSupportFragment() {
         }
         private fun classicPadding(holder:RowPresenter.ViewHolder){
             val row=holder as ListRowPresenter.ViewHolder
-            row.gridView.apply{setPadding(ClassicUi.u(context,3f),ClassicUi.u(context,1f),0,0);horizontalSpacing=ClassicUi.u(context,10f);itemAnimator=null}
-            row.headerViewHolder?.view?.let{v->(v.parent as? View)?.setPadding(0,0,0,0);(v.layoutParams as? ViewGroup.MarginLayoutParams)?.let{p->
+            row.gridView.apply{
+                val left=ClassicUi.u(context,3f);val top=ClassicUi.u(context,1f)
+                if(paddingLeft!=left||paddingTop!=top||paddingRight!=0||paddingBottom!=0)setPadding(left,top,0,0)
+                val spacing=ClassicUi.u(context,10f)
+                if(horizontalSpacing!=spacing)horizontalSpacing=spacing
+                if(itemAnimator!=null)itemAnimator=null
+            }
+            row.headerViewHolder?.view?.let{v->(v.parent as? View)?.let{p->
+                if(p.paddingLeft!=0||p.paddingTop!=0||p.paddingRight!=0||p.paddingBottom!=0)p.setPadding(0,0,0,0)
+            };(v.layoutParams as? ViewGroup.MarginLayoutParams)?.let{p->
                 if(p.marginStart!=0||p.leftMargin!=0){p.marginStart=0;p.leftMargin=0;p.rightMargin=0;v.layoutParams=p}
             }}
         }
@@ -236,6 +244,7 @@ class TvGridFragment:VerticalGridSupportFragment() {
     private val columns get()=if(arguments?.getBoolean("collection")==true)2 else 6
     private val cards by lazy{ArrayObjectAdapter(if(columns==2)CollectionMemberPresenter()else reuse?.presenter?:PosterPresenter())}
     private var selected=0
+    private var preferredColumn:Int?=null
     private var values=emptyList<TvTile>()
     private var vertical:VerticalGridView?=null
     private var updating=false
@@ -253,11 +262,14 @@ class TvGridFragment:VerticalGridSupportFragment() {
         adapter=cards
         onItemViewClickedListener=OnItemViewClickedListener{_,item,_,_->(item as? TvTile)?.let{click?.invoke(it)}}
         setOnItemViewSelectedListener(OnItemViewSelectedListener{_,item,_,_->if(!updating)(item as? TvTile)?.let{tile->
-            values.indexOfFirst{it.key==tile.key}.takeIf{it>=0}?.let{selected=it}
+            values.indexOfFirst{it.key==tile.key}.takeIf{it>=0}?.let{
+                if(it!=selected)preferredColumn=null
+                selected=it
+            }
             if(hasContentFocus())selection?.invoke(tile)
         }})
     }
-    fun resetSelection(){resetNext=true;selected=0}
+    fun resetSelection(){resetNext=true;selected=0;preferredColumn=null}
     fun show(next:List<TvTile>){
         if(values==next&&!resetNext){applyRestoredFocus();return}
         val focused=hasContentFocus();val old=if(resetNext)null else values.getOrNull(selected)
@@ -265,6 +277,7 @@ class TvGridFragment:VerticalGridSupportFragment() {
         if(resetNext){restoreKey=null;focusRequested=false;focusOrigin=null}
         val index=restoreKey?.let{k->next.indexOfFirst{it.key==k}}?.takeIf{it>=0}?:old?.let{tile->next.indexOfFirst{sameVisibleContent(tile,it)}}?.takeIf{it>=0}
             ?:if(resetNext)0 else selected.coerceAtMost((next.size-1).coerceAtLeast(0))
+        if(index!=previous||old!=null&&next.getOrNull(index)?.let{sameVisibleContent(old,it)}!=true)preferredColumn=null
         updating=true;values=next;cards.setItems(next,diff);updating=false;selected=index
         // DiffUtil already retains a focused holder. Re-select only if its position moved.
         // BaseGridView's immediate selection avoids queued smooth-scroll jumps on each site reply.
@@ -315,19 +328,31 @@ class TvGridFragment:VerticalGridSupportFragment() {
         focusRequested=true;focusOrigin=activity?.currentFocus;applyRestoredFocus()
         return true
     }
-    fun restore(key:String){restoreKey=key;values.indexOfFirst{it.key==key}.takeIf{it>=0}?.let{selected=it};applyRestoredFocus()}
+    fun restore(key:String){restoreKey=key;preferredColumn=null;values.indexOfFirst{it.key==key}.takeIf{it>=0}?.let{selected=it};applyRestoredFocus()}
     fun atTop()=selected<columns
     fun atBottom()=values.isNotEmpty()&&selected/columns==values.lastIndex/columns
     fun hasContentFocus()=vertical?.hasFocus()==true
     fun move(key:Int):Boolean {
         if(!hasContentFocus()||values.isEmpty())return false
+        val row=selected/columns
+        val column=selected%columns
         val target=when(key){
-            KeyEvent.KEYCODE_DPAD_LEFT->if(selected%columns==0)selected else selected-1
-            KeyEvent.KEYCODE_DPAD_RIGHT->if(selected%columns==columns-1)selected else minOf(selected+1,values.lastIndex)
-            KeyEvent.KEYCODE_DPAD_DOWN->if(selected/columns==values.lastIndex/columns)selected else minOf(selected+columns,values.lastIndex)
-            KeyEvent.KEYCODE_DPAD_UP->if(selected<columns)return false else selected-columns
+            KeyEvent.KEYCODE_DPAD_LEFT->if(column==0)selected else selected-1
+            KeyEvent.KEYCODE_DPAD_RIGHT->if(column==columns-1)selected else minOf(selected+1,values.lastIndex)
+            KeyEvent.KEYCODE_DPAD_DOWN->{
+                if(row==values.lastIndex/columns)return true
+                minOf((row+1)*columns+(preferredColumn?:column),values.lastIndex)
+            }
+            KeyEvent.KEYCODE_DPAD_UP->{
+                if(row==0)return false
+                (row-1)*columns+(preferredColumn?:column)
+            }
             else->return false
         }
+        if(target==selected)return true
+        // A short last row may force focus left. Up should return to the previous column.
+        preferredColumn=if(key==KeyEvent.KEYCODE_DPAD_DOWN&&target%columns!=(preferredColumn?:column))
+            preferredColumn?:column else null
         selected=target;vertical?.setSelectedPosition(target);return true
     }
     internal fun selectedKey()=values.getOrNull(selected)?.key

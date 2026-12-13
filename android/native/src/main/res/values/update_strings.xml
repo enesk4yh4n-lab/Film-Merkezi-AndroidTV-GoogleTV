@@ -23,7 +23,7 @@
     <string name="updates_empty_repository">Bu depoda henüz uyumlu paket yok.</string>
     <string name="updates_unknown_sources">Android kurulum iznini açıp bu pencereye dönün ve APK’yı kur seçeneğini yeniden seçin.</string>
     <string name="updates_new_badge">Güncelleme var</string>
-    <string name="updates_restarting">Film Merkezi yeniden açılıyor…</string>
+    <string name="updates_restarting">Yeniden başlatılıyor…</string>
     <string name="updates_no_sites">Henüz site eklentisi kurulmadı</string>
     <string name="updates_no_sites_help">Kayıtlarınız korundu. Güvendiğiniz bir Android eklenti deposu ekleyip istediğiniz siteleri kurun.</string>
     <string name="updates_add_repository">Eklenti deposu ekle</string>

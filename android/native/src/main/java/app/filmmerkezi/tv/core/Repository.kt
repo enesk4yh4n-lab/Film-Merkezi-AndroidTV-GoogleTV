@@ -21,7 +21,7 @@ interface SiteProvider {
 }
 
 /** Provider failures are isolated; presentation follows the user's merge and filter settings. */
-class CatalogRepository(private val network:WebTransport,private val works:WorkStore?=null,private val requestOptions:()->CatalogRequestOptions={CatalogRequestOptions()},private val metadataSites:()->Set<String> = {requestOptions().sites.toSet()},private val snapshots:CatalogSnapshots?=null,private val networkAvailable:()->Boolean={true}) {
+class CatalogRepository(private val network:WebTransport,private val works:WorkStore?=null,private val requestOptions:()->CatalogRequestOptions={CatalogRequestOptions()},private val metadataSites:()->Set<String> = {requestOptions().sites.toSet()},private val snapshots:CatalogSnapshots?=null,private val networkAvailable:()->Boolean={true},private val awaitProviderStartup:suspend ()->Unit={},private val catalogDiagnostics:((String)->Unit)?=null) {
     private val parsing=Dispatchers.Default.limitedParallelism(1)
     private var providerRevision=-1L
     private var providerSnapshot:Map<String,NativeSiteProvider> = emptyMap()
@@ -125,18 +125,22 @@ class CatalogRepository(private val network:WebTransport,private val works:WorkS
         var latest=snapshot(reuse=true)
         send(latest)
         val pending=requested.filter{it.site.id !in completed}
+        val coldBrowse=persist&&!force&&siteId==null&&cursors.isEmpty()&&latest.items.isEmpty()
         if(pending.isNotEmpty()&&!withContext(Dispatchers.IO){networkAvailable()}){
             val offline=pending.map{SiteFailure(it.site.id,FailureKind.NETWORK,"İnternet bağlantısı yok")}
             send(latest.copy(failures=offline,completedSites=requested.size))
             return@channelFlow
         }
+        // Pending activation is local to the app. Do not charge it to a provider's network deadline.
+        if(pending.isNotEmpty())awaitProviderStartup()
         data class Update(val id:String,val page:CatalogPage?,val failure:SiteFailure?)
         val updates=Channel<Update>(Channel.UNLIMITED)
         launch {
             try{supervisorScope { pending.forEach { p -> launch {
                 // Waiting for a slot is outside the per-site deadline.
                 val id=p.site.id
-                val (row,failure)=siteSlots.withSlot {
+                val (row,failure)=siteSlots.withSlot(id.takeIf{coldBrowse}) {
+                    val started=System.nanoTime()
                     var result:CatalogPage?=null;var error:SiteFailure?=null
                     val ticket=availability.request(id)
                     if(ticket==null)error=SiteFailure(p.site.id,FailureKind.ACCESS,"Site geçici olarak bekletiliyor")
@@ -146,6 +150,7 @@ class CatalogRepository(private val network:WebTransport,private val works:WorkS
                         catch(e:Exception){error=SiteFailure(p.site.id,(e as? DataFailure)?.kind?:FailureKind.PARSE,e.message?:"Site hatası",(e as? DataFailure)?.httpCode)}
                         if(error==null||withContext(Dispatchers.IO){networkAvailable()})availability.result(ticket,error)
                     }
+                    if(coldBrowse)catalogDiagnostics?.invoke("$id ${error?.kind?: "cards=${result?.cards?.size?:0}"} in ${(System.nanoTime()-started)/1_000_000} ms")
                     result to error
                 }
                 val pause=availability.pausedUntil(id)

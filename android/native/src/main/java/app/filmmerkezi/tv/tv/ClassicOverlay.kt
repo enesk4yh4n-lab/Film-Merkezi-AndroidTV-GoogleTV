@@ -16,12 +16,13 @@ internal data class ClassicAction(val key:String,val title:String,val enabled:Bo
 
 /** Custom native window; the underlying video surface and its player are never replaced. */
 internal class ClassicOverlay(private val activity:Activity,title:String,private val side:Boolean=false,
-    private val origin:View?=null,private val back:()->Unit={},private val header:View?=null,private val media:(KeyEvent)->Boolean={false}):AutoCloseable {
+    private val origin:View?=null,private val back:()->Unit={},private val header:View?=null,
+    private val media:(KeyEvent)->Boolean={false}):AutoCloseable {
     var canDismiss:()->Boolean={true}
     private val dialog=object:Dialog(activity){
         override fun dispatchKeyEvent(event:KeyEvent):Boolean {
             if(event.keyCode==KeyEvent.KEYCODE_BACK){if(event.action==KeyEvent.ACTION_UP&&canDismiss()){back();close()};return true}
-            if(navigate(event))return true
+            if(handleDirectional(event))return true
             if(media(event))return true
             return super.dispatchKeyEvent(event)
         }
@@ -61,23 +62,31 @@ internal class ClassicOverlay(private val activity:Activity,title:String,private
     val showing get()=dialog.isShowing
     init {
         val top=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
-        val heading = ClassicUi.text(activity, title, 20f, bold = true)
-        if (header == null) top.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
-        else top.addView(View(activity), LinearLayout.LayoutParams(0, 0, 1f))
+        val heading=ClassicUi.text(activity,title,20f,bold=true)
+        if(header==null)top.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
+        else top.addView(View(activity),LinearLayout.LayoutParams(0,0,1f))
         top.addView(backButton,LinearLayout.LayoutParams(u(58),u(30)))
         root.addView(top)
-        header?.let {
+        header?.let{
             root.addView(it)
-            root.addView(heading, LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(14) })
+            root.addView(heading,LinearLayout.LayoutParams(-1,-2).apply{topMargin=u(14)})
         }
         root.addView(status,LinearLayout.LayoutParams(-1,-2).apply{topMargin=u(8);bottomMargin=u(8)})
         list.adapter=adapter;root.addView(list,LinearLayout.LayoutParams(-1,0,1f));root.addView(footer,LinearLayout.LayoutParams(-1,-2))
         root.addView(ClassicUi.text(activity,activity.getString(R.string.ux_panel_hint),10f,ClassicUi.muted).apply{tag="classic-panel:hint"},LinearLayout.LayoutParams(-1,-2).apply{topMargin=u(10)})
         dialog.setContentView(root);dialog.setCanceledOnTouchOutside(false)
+        val ownerUi=activity.window.decorView.systemUiVisibility
         dialog.window?.apply{setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);setDimAmount(0.62f)
+            // Attach with the owner's immersive state before handing input focus to the panel.
+            addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            decorView.systemUiVisibility=ownerUi
             setGravity(if(side)Gravity.RIGHT or Gravity.TOP else Gravity.CENTER);attributes=attributes.apply{windowAnimations=0}}
         dialog.setOnDismissListener{if(!closed){closed=true;onClosed?.invoke();origin?.takeIf{it.isShown}?.let{node->node.post{node.requestFocus()}}}}
-        dialog.show();dialog.window?.setLayout(if(side)(activity.resources.displayMetrics.widthPixels*0.44f).toInt()else u(650),if(side)-1 else u(350))
+        dialog.show()
+        dialog.window?.apply {
+            setLayout(if(side)(activity.resources.displayMetrics.widthPixels*0.44f).toInt()else u(650),if(side)-1 else u(350))
+            clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        }
     }
     fun update(values:List<ClassicRow>,actions:List<ClassicAction> = emptyList(),message:String="",choose:(String)->Unit={}){
         val signature=actions.map{Triple(it.key,it.title,it.enabled)}
@@ -95,6 +104,12 @@ internal class ClassicOverlay(private val activity:Activity,title:String,private
         if(actionsChanged){footer.removeAllViews();actions.forEach{a->footer.addView(ClassicUi.button(activity,a.title){this.actions.firstOrNull{it.key==a.key&&it.enabled}?.run?.invoke()}.apply{
             tag=a.key;isEnabled=a.enabled;isFocusable=a.enabled;alpha=if(a.enabled)1f else 0.45f
         },LinearLayout.LayoutParams(0,u(40),1f).apply{marginEnd=u(7);topMargin=u(10)})}}
+        if(values.isEmpty()){
+            val target=focus?.takeIf{k->k=="classic-panel:back"||actions.any{it.key==k&&it.enabled}}
+                ?:actions.firstOrNull{it.enabled}?.key
+            if(target!=null)focusKey(target)else backButton.requestFocus()
+            return
+        }
         afterLayout{
             if(serial!=rendering||closed)return@afterLayout
             val now=dialog.currentFocus?.tag as? String
@@ -118,7 +133,7 @@ internal class ClassicOverlay(private val activity:Activity,title:String,private
         if(item!=null&&item.top>=0&&item.bottom<=list.height){item.requestFocus();return}
         list.scrollToPosition(index);val serial=rendering;afterLayout{if(serial==rendering&&!closed)list.findViewHolderForAdapterPosition(index)?.itemView?.requestFocus()}
     }
-    private fun navigate(event:KeyEvent):Boolean {
+    internal fun handleDirectional(event:KeyEvent):Boolean {
         val code=event.keyCode
         if(code !in listOf(KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN))return false
         val key=dialog.currentFocus?.tag as? String?:return false
@@ -139,6 +154,7 @@ internal class ClassicOverlay(private val activity:Activity,title:String,private
     internal fun messageForTest()=lastMessage.orEmpty()
     internal fun select(key:String){if(rows.any{it.key==key&&it.enabled&&!it.header})click(key)else root.findViewWithTag<View>(key)?.performClick()}
     internal fun focusedKey()=dialog.currentFocus?.tag as? String
+    internal fun hasWindowFocus()=dialog.window?.decorView?.hasWindowFocus()==true
     internal fun navigationRootForTest()=root
     internal fun titles()=rows.map{it.title}
     override fun close(){dialog.dismiss()}
