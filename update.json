@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packageName": "app.filmmerkezi.tv",
-  "versionCode": 58,
-  "versionName": "1.0.1",
+  "versionCode": 59,
+  "versionName": "1.0.2",
   "minSdk": 23,
-  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v1.0.1/Film-Merkezi-Android-TV-1.0.1.apk",
+  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v1.0.2/Film-Merkezi-Android-TV-1.0.2.apk",
   "size": 8014507,
-  "sha256": "bad7cdd6ecfc85cfe5120eb196905d8c9ce9cbd90bd8ab92e9a4943b4a6cb6e1",
+  "sha256": "c62ef0eedffa41b3d59e205b0f8b64c1c8f6d9cd56978a44fb9bad07be32bf6a",
   "certificateSha256": "73753d46c206a8f651067541b12f5e038a5d207cca4bee21f8f984a27ed197ed",
-  "notes": "- Katalog yükleme durumu, Siteler düğmesi ve kumanda kullanımı iyileştirildi.\r\n- IPTV dosya seçimi, HTTP yayınları ve film listelerindeki oynatıcı sayfaları desteği geliştirildi.\r\n- P004, P013 ve P023 güncellendi; ortak eklenti ve yayın oturumu altyapısı yenilendi.\r\n- P016, P017, P018 ve P022 yeni eklenti listesinden kaldırıldı.\r\n\r\nÖnce uygulamayı güncelleyin; ardından Güncelleme Merkezi’nden site deponuzu yenileyip eklentileri güncelleyin."
+  "notes": "- Uygulama güncellemesinin 1.0.0 sürümünde algılanmasını engelleyen hata düzeltildi.\n\nGüncelleme Merkezi’nden kontrolü yeniden çalıştırabilirsiniz."
 }
