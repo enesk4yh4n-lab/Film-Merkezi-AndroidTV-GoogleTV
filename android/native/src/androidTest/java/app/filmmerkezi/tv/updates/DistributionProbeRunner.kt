@@ -13,6 +13,7 @@ class DistributionProbeRunner:Instrumentation() {
         val result=Bundle()
         try{
             when(arguments.getString("action")){
+                "feed-compatibility"->UpdateFeedCompatibilityProbe.run(arguments,result)
                 "publication-seed"->PublicationAcceptanceProbe.run(true)
                 "publication-verify"->PublicationAcceptanceProbe.run(false)
                 "restart-verification"->app.filmmerkezi.tv.tv.UpdateRestartUiTest().slowVerificationDoesNotOfferAnotherRestart()

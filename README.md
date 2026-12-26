@@ -2,14 +2,11 @@
 
 Film Merkezi Klasik, TV kumandasıyla kullanılan Türkçe bir katalog ve oynatma uygulamasıdır. Ortak film ve dizi araması, Listem, izleme geçmişi, kaldığı yerden devam ve dizi takibi sunar.
 
-## Son sürüm: 1.0.1
+## Son sürüm: 1.0.2
 
-- Katalog yükleme durumu, Siteler düğmesi ve kumanda kullanımı iyileştirildi.
-- IPTV dosya seçimi, HTTP yayınları ve film listelerindeki oynatıcı sayfaları desteği geliştirildi.
-- P004, P013 ve P023 güncellendi; ortak eklenti ve yayın oturumu altyapısı yenilendi.
-- P016, P017, P018 ve P022 yeni eklenti listesinden kaldırıldı.
+- Uygulama güncellemesinin 1.0.0 sürümünde algılanmasını engelleyen hata düzeltildi.
 
-Önce uygulamayı güncelleyin; ardından Güncelleme Merkezi’nden site deponuzu yenileyip eklentileri güncelleyin.
+Güncelleme Merkezi’nden kontrolü yeniden çalıştırabilirsiniz.
 
 ## Sürüm güncellemeleri
 

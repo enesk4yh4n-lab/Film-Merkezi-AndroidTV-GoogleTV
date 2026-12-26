@@ -1,4 +1,5 @@
 'use strict';
+const {normalizeReleaseNotes,validateUpdateFeed}=require('./update-feed-format.cjs');
 // Run locally after signing and verifying the release APK. Never receives a JKS password.
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
 const args=process.argv.slice(2),o={};for(let i=0;i<args.length;i+=2){if(!args[i].startsWith('--')||!args[i+1])throw Error('Expected --option value');o[args[i].slice(2)]=args[i+1];}
@@ -20,8 +21,9 @@ if(nativeCode){
     if(missing.length)throw Error(`The universal APK is missing ABI support: ${missing.join(', ')}`);
 }
 const version=packageLine[3],code=Number(packageLine[2]);if(!/^\d+\.\d+\.\d+$/.test(version)||code<36)throw Error('Only permanent-key release versions are accepted');
-const payload=fs.readFileSync(apk),notes=fs.readFileSync(o.notes,'utf8').trim();if(!notes||notes.length>4000||payload.length>64*1024*1024)throw Error('Feed limits');
+const payload=fs.readFileSync(apk),notes=normalizeReleaseNotes(fs.readFileSync(o.notes,'utf8'));if(!notes||notes.length>4000||payload.length>64*1024*1024)throw Error('Feed limits');
 const feed={schemaVersion:1,packageName:packageLine[1],versionCode:code,versionName:version,minSdk:Number(minSdk[1]),url:`https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v${version}/${path.basename(apk)}`,size:payload.length,sha256:crypto.createHash('sha256').update(payload).digest('hex'),certificateSha256:cert,notes};
+validateUpdateFeed(feed);
 const raw=Buffer.from(JSON.stringify(feed,null,2)+'\n'),key=crypto.createPrivateKey(fs.readFileSync(privatePath)),signature=crypto.sign('sha256',raw,key).toString('base64')+'\n';
 fs.mkdirSync(o.out,{recursive:true});fs.writeFileSync(path.join(o.out,'update.json'),raw);fs.writeFileSync(path.join(o.out,'update.sig'),signature);
 console.log(JSON.stringify({version,code,bytes:payload.length,sha256:feed.sha256,certificate:cert}));
