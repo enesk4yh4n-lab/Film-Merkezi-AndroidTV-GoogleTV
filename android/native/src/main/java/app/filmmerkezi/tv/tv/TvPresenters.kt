@@ -65,16 +65,24 @@ class PosterPresenter:Presenter() {
     override fun onUnbindViewHolder(viewHolder:ViewHolder){val h=viewHolder as Holder;h.poster=null;Posters.clear(h.image);h.box.tag=null;h.box.contentDescription=null;h.title.text="";h.meta.text=""}
 }
 
-private class ClassicRowHeader:RowHeaderPresenter(){
+private class ActionRowHeader(id:Long,name:String,val actions:List<TvTile>):HeaderItem(id,name)
+private class ClassicRowHeader(private val click:(TvTile)->Unit):RowHeaderPresenter(){
     override fun onCreateViewHolder(parent:ViewGroup):Presenter.ViewHolder =
-        RowHeaderPresenter.ViewHolder(ClassicUi.text(parent.context,"",15.5f,bold=true).apply{
-            layoutParams=ViewGroup.LayoutParams(cp(886),cp(27))
-            gravity=Gravity.CENTER_VERTICAL
+        RowHeaderPresenter.ViewHolder(LinearLayout(parent.context).apply{
+            layoutParams=ViewGroup.LayoutParams(cp(886),cp(30));gravity=Gravity.CENTER_VERTICAL
         })
     override fun onBindViewHolder(holder:Presenter.ViewHolder,item:Any?){
-        (holder.view as TextView).text=(item as ListRow).headerItem?.name.orEmpty()
+        val header=(item as ListRow).headerItem
+        val box=holder.view as LinearLayout
+        box.removeAllViews()
+        box.addView(ClassicUi.text(box.context,header?.name.orEmpty(),15.5f,bold=true),LinearLayout.LayoutParams(-2,-1))
+        (header as? ActionRowHeader)?.actions.orEmpty().forEach { action ->
+            box.addView(ClassicUi.button(box.context,action.label){click(action)}.apply{
+                tag=action.action;setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,cp(11).toFloat())
+            },LinearLayout.LayoutParams(box.cp(100),-1).apply{marginStart=box.cp(12)})
+        }
     }
-    override fun onUnbindViewHolder(holder:Presenter.ViewHolder){(holder.view as TextView).text=""}
+    override fun onUnbindViewHolder(holder:Presenter.ViewHolder){(holder.view as LinearLayout).removeAllViews()}
     override fun onSelectLevelChanged(holder:RowHeaderPresenter.ViewHolder){holder.view.alpha=1f}
 }
 
@@ -156,11 +164,23 @@ class TvRowsFragment:RowsSupportFragment() {
         }
         override fun onBindRowViewHolder(holder:RowPresenter.ViewHolder,item:Any){super.onBindRowViewHolder(holder,item)
             classicPadding(holder)
+            val row=holder as ListRowPresenter.ViewHolder
+            val header=(item as ListRow).headerItem as? ActionRowHeader
+            row.gridView.setOnKeyListener { _,key,event ->
+                if(key==KeyEvent.KEYCODE_DPAD_UP&&event.action==KeyEvent.ACTION_DOWN&&header?.actions?.isNotEmpty()==true){
+                    row.headerViewHolder?.view?.findViewWithTag<View>(header.actions.first().action)?.requestFocus()==true
+                }else false
+            }
+            header?.actions?.forEach{ action ->
+                row.headerViewHolder?.view?.findViewWithTag<View>(action.action)?.setOnKeyListener{_,key,event->
+                    if(key==KeyEvent.KEYCODE_DPAD_DOWN&&event.action==KeyEvent.ACTION_DOWN)focusRowCards(row)else false
+                }
+            }
         }
         override fun onRowViewSelected(holder:RowPresenter.ViewHolder,selected:Boolean){super.onRowViewSelected(holder,selected);classicPadding(holder)}
         override fun onRowViewExpanded(holder:RowPresenter.ViewHolder,expanded:Boolean){super.onRowViewExpanded(holder,expanded);classicPadding(holder)}
         override fun onSelectLevelChanged(holder:RowPresenter.ViewHolder){super.onSelectLevelChanged(holder);classicPadding(holder)}
-    }.apply{setShadowEnabled(false);setSelectEffectEnabled(false);headerPresenter=ClassicRowHeader()}
+    }.apply{setShadowEnabled(false);setSelectEffectEnabled(false);headerPresenter=ClassicRowHeader{click?.invoke(it)}}
     private val rows=ArrayObjectAdapter(rowPresenter)
     private val items=linkedMapOf<Long,ArrayObjectAdapter>()
     override fun onCreate(state:Bundle?){super.onCreate(state);adapter=rows
@@ -173,7 +193,7 @@ class TvRowsFragment:RowsSupportFragment() {
         val selectedTile=selectedRow?.let{id->items[id]?.let{a->(if((columns[id]?:0) in 0 until a.size())a[columns[id]?:0]else null)as? TvTile}}
         if(items.keys.toList()!=sections.map{it.id}){
             rows.clear();items.clear()
-            sections.forEach{s->val a=if(arguments?.getBoolean("compact")==true)ArrayObjectAdapter(EpisodePresenter())else ArrayObjectAdapter(reuse?.selector?:ShelfPresenters());items[s.id]=a;rows.add(ListRow(HeaderItem(s.id,s.title),a))}
+            sections.forEach{s->val a=if(arguments?.getBoolean("compact")==true)ArrayObjectAdapter(EpisodePresenter())else ArrayObjectAdapter(reuse?.selector?:ShelfPresenters());items[s.id]=a;rows.add(ListRow(ActionRowHeader(s.id,s.title,s.actions),a))}
         }
         val oldRowIndex=selectedPosition
         sections.forEach{s->
@@ -185,7 +205,15 @@ class TvRowsFragment:RowsSupportFragment() {
             if(column>=0&&(newRowIndex!=oldRowIndex||column!=(columns[selectedRow]?:0)))
                 setSelectedPosition(newRowIndex,false,ListRowPresenter.SelectItemViewHolderTask(column))}
     }
-    fun focusContent(){verticalGridView?.requestFocus()}
+    fun focusContent(){
+        verticalGridView?.requestFocus()
+        verticalGridView?.post{
+            if(verticalGridView?.hasFocus()==true){
+                val id=items.keys.elementAtOrNull(selectedPosition)
+                rowHolders.firstOrNull{(it.row as? ListRow)?.headerItem?.id==id&&it.gridView.isShown}?.let(::focusRowCards)
+            }
+        }
+    }
     override fun onDestroyView(){
         if(reuse!=null)rowHolders.forEach{row->
             row.gridView.swapAdapter(null,true)
@@ -199,12 +227,27 @@ class TvRowsFragment:RowsSupportFragment() {
         setSelectedPosition(index,false,ListRowPresenter.SelectItemViewHolderTask(column))
     }
     fun atTop()=selectedPosition<=0
+    private fun focusRowCards(row:ListRowPresenter.ViewHolder):Boolean {
+        val grid=row.gridView
+        return grid.findViewHolderForAdapterPosition(grid.selectedPosition.coerceAtLeast(0))?.itemView?.requestFocus()
+            ?: grid.requestFocus()
+    }
     fun move(key:Int):Boolean {
         val focus=activity?.currentFocus?:return false
         if(verticalGridView?.hasFocus()!=true)return false
+        if(key==KeyEvent.KEYCODE_DPAD_DOWN){
+            rowHolders.firstOrNull{it.headerViewHolder?.view?.findFocus()===focus}?.let{return focusRowCards(it)}
+        }
         var parent:ViewParent?=focus.parent
         while(parent!=null&&parent !is HorizontalGridView)parent=parent.parent
         val grid=parent as? HorizontalGridView?:return false
+        if(key==KeyEvent.KEYCODE_DPAD_UP){
+            val row=rowHolders.firstOrNull{it.gridView===grid}
+            val action=(row?.row as? ListRow)?.headerItem as? ActionRowHeader
+            action?.actions?.firstOrNull()?.let{tile->
+                return row.headerViewHolder?.view?.findViewWithTag<View>(tile.action)?.requestFocus()==true
+            }
+        }
         if(key!=KeyEvent.KEYCODE_DPAD_LEFT&&key!=KeyEvent.KEYCODE_DPAD_RIGHT)return false
         val at=grid.selectedPosition.coerceAtLeast(0);val last=(grid.adapter?.itemCount?:0)-1
         if(last<0)return true

@@ -27,4 +27,17 @@ class ClassicCatalogPolicyTest {
         val record=LibraryRecord("watched",movie.card.copy(ref=ContentRef("lovefilmizle","https://lovefilmizle.net/same-film/")),false,20000,100000,0)
         assertEquals(listOf(second),ClassicCatalogPolicy.recommendations(listOf(movie,second),listOf(record),ClassicFilter()))
     }
+    @Test fun originFilterWorksWithAlternatives(){
+        val local=item(1,2024,7.0).card.copy(productionCountries=listOf("TR"))
+        val foreign=item(2,2024,7.0).card.copy(productionCountries=listOf("US"))
+        val localItem=UnifiedItem(ContentIdentity.key(local),local,listOf(local))
+        val foreignItem=UnifiedItem(ContentIdentity.key(foreign),foreign,listOf(foreign))
+        assertEquals(listOf(localItem),ClassicCatalogPolicy.apply(listOf(localItem,foreignItem),ClassicFilter(origin=CatalogOrigin.LOCAL),ClassicSort.DEFAULT))
+        assertEquals(listOf(foreignItem),ClassicCatalogPolicy.apply(listOf(localItem,foreignItem),ClassicFilter(origin=CatalogOrigin.FOREIGN),ClassicSort.DEFAULT))
+    }
+    @Test fun dubbedLanguageFilterMatchesTurkishDub(){
+        val dubbed=item(1,2025,7.2,"Türkçe Dublaj")
+        val subbed=item(2,2025,7.2,"Türkçe Altyazılı")
+        assertEquals(listOf(dubbed),ClassicCatalogPolicy.apply(listOf(dubbed,subbed),ClassicFilter(language="dublaj"),ClassicSort.DEFAULT))
+    }
 }

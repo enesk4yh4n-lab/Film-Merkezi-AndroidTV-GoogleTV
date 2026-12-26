@@ -5,6 +5,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class CatalogQueueTest {
+    @Test fun duplicateProviderWaitsOutsideSlotsAndLetsAnotherSiteRun() = runBlocking {
+        val queue = CatalogQueue()
+        val release = CompletableDeferred<Unit>()
+        val order = mutableListOf<String>()
+        val first = launch(start = CoroutineStart.UNDISPATCHED) { queue.withSlot("a") { order.add("a1"); release.await() } }
+        val duplicate = launch(start = CoroutineStart.UNDISPATCHED) { queue.withSlot("a") { order.add("a2") } }
+        val other = launch(start = CoroutineStart.UNDISPATCHED) { queue.withSlot("b") { order.add("b") } }
+        withTimeout(2000) { other.join() }
+        assertEquals(listOf("a1", "b"), order)
+        release.complete(Unit)
+        withTimeout(2000) { joinAll(first, duplicate) }
+        assertEquals(listOf("a1", "b", "a2"), order)
+    }
     @Test fun firstCardArrivesBeforeBlockedProviderCompletes() = runBlocking {
         suspend fun firstCard(spreadColdRequests: Boolean): Pair<Long, Boolean> = coroutineScope {
             val queue = CatalogQueue()

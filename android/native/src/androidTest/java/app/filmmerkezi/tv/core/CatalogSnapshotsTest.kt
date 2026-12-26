@@ -18,6 +18,45 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class CatalogSnapshotsTest {
+    @Test fun offlineStaleCatalogIsReusedDuringTheRetryWindow()=runBlocking {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val dir=File(context.cacheDir,"offline-stale-${UUID.randomUUID()}")
+        val previous=Sites.all
+        val original=PluginGateway.remote
+        val site=SiteSpec("fixture-offline","Fixture","https://offline.example","/","/films","a","h2")
+        val card=Card(ContentRef(site.id,site.base+"/film/",ContentKind.MOVIE),"Saved film")
+        var clock=System.currentTimeMillis()-CatalogCachePolicy.FRESH_MS-1000
+        val store=CatalogSnapshots(dir,now={clock})
+        val transport=object:WebTransport{override suspend fun request(request:WebRequest):WebResponse=error("Unexpected HTTP")}
+        var calls=0
+        var connectivityChecks=0
+        val scope=kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()+kotlinx.coroutines.Dispatchers.Default)
+        val reads=app.filmmerkezi.tv.tv.CatalogReads(scope)
+        try {
+            Sites.installed(listOf(site))
+            PluginGateway.remote={_,_,_,_->calls++;PluginWire.page(CatalogPage(listOf(card)))}
+            CatalogRepository(transport,snapshots=store).observeBrowse().last()
+            assertEquals(1,calls)
+            clock=System.currentTimeMillis()
+            val offline=CatalogRepository(transport,snapshots=store,networkAvailable={connectivityChecks++;false})
+            repeat(2) {
+                val page=reads.observe("offline"){offline.observeBrowse()}.last()
+                assertEquals(listOf(card.title),page.items.map{it.card.title})
+                assertEquals(FailureKind.NETWORK,page.failures.single().kind)
+                assertTrue(page.cached)
+                assertFalse("A failed stale read must keep its short retry window",reads.expired("offline"))
+            }
+            assertEquals("Returning to a screen must not rebuild the stale offline feed",1,connectivityChecks)
+            assertEquals(1,calls)
+            assertEquals(0L,offline.pausedFor(site.id))
+        } finally {
+            reads.clear()
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+            PluginGateway.remote=original
+            Sites.installed(previous)
+            store.clear();dir.resolve("providers").delete();dir.delete()
+        }
+    }
     @Test fun newRepositoryShowsSavedCatalogBeforeRefreshAndKeepsItOnFailure()=runBlocking{
         val dir=File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,"catalog-test-${UUID.randomUUID()}")
         val installed=Sites.all
@@ -48,7 +87,10 @@ class CatalogSnapshotsTest {
             responseCode=503
             assertEquals(listOf(card.title),results(repository()).last().items.map{it.card.title})
             assertEquals(1,calls)
-            time+=16*60*1000L
+            time=1_000L+CatalogCachePolicy.FRESH_MS-1
+            assertEquals(listOf(card.title),results(repository()).last().items.map{it.card.title})
+            assertEquals(1,calls)
+            time++
             val offline=results(repository()).toList()
             assertTrue(offline.first().cached)
             assertEquals(0,offline.first().completedSites)
@@ -64,7 +106,7 @@ class CatalogSnapshotsTest {
             time+=8*24*60*60*1000L
             assertFalse(results(repository()).toList().any{it.cached})
 
-            time=1_000L+16*60*1000L;responseCode=200;parsed=emptyList()
+            time=1_000L+CatalogCachePolicy.FRESH_MS+1;responseCode=200;parsed=emptyList()
             val empty=results(repository()).toList()
             assertTrue(empty.first().cached)
             assertFalse(empty.last().cached)
@@ -102,6 +144,13 @@ class CatalogSnapshotsTest {
             assertEquals(listOf(card.title),reopened.items.map{it.card.title})
             assertEquals(cursor,reopened.next[first.id])
             assertEquals(1,goodRequests)
+            Sites.installed(listOf(first,second),mapOf(second.id to CatalogPluginMetadata("unrelated-update",null)))
+            assertEquals(listOf(card.title),repository().observeBrowse(siteId=first.id).last().items.map{it.card.title})
+            assertEquals("Updating another plugin must not discard this provider's page",1,goodRequests)
+            kotlinx.coroutines.withContext(CatalogVisit(true,refresh=true)){
+                repository().observeBrowse(siteId=first.id).last()
+            }
+            assertEquals(2,goodRequests)
         }finally{PluginGateway.remote=remote;Sites.installed(previous);CatalogSnapshots(directory).clear();directory.resolve("providers").delete();directory.delete()}
     }
 

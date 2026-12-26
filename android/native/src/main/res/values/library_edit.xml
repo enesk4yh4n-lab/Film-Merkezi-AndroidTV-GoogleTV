@@ -1,0 +1,7 @@
+<resources>
+    <string name="library_edit">Düzenle</string>
+    <string name="library_undo">Geri al</string>
+    <string name="library_remove_here">Buradan kaldır</string>
+    <string name="library_unfollow">Takipten çıkar</string>
+    <string name="library_edit_error">Değişiklik kaydedilemedi. Yeniden deneyin.</string>
+</resources>

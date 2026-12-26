@@ -1,0 +1,7 @@
+<resources>
+    <string name="library_edit">Edit</string>
+    <string name="library_undo">Undo</string>
+    <string name="library_remove_here">Remove from this list</string>
+    <string name="library_unfollow">Unfollow</string>
+    <string name="library_edit_error">Could not save the change. Please try again.</string>
+</resources>

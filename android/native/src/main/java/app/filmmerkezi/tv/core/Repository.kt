@@ -41,7 +41,7 @@ class CatalogRepository(private val network:WebTransport,private val works:WorkS
     fun retrySite(id:String){availability.reset(id);synchronized(manualRetries){manualRetries.add(id)};invalidatePages()}
     fun invalidatePages(){synchronized(cache){cache.clear();trimGeneration++}}
 
-    suspend fun suggest(siteId:String,query:String):List<Card> = siteSlots.withSlot {
+    suspend fun suggest(siteId:String,query:String):List<Card> = siteSlots.withSlot(siteId) {
         if(siteId !in requestOptions().sites||pausedFor(siteId)>0)return@withSlot emptyList()
         withTimeoutOrNull(8000){provider(siteId).suggest(query).filter{!requestOptions().hideAdult||!AdultContent.blocked(it)}.take(8)}.orEmpty()
     }
@@ -128,6 +128,11 @@ class CatalogRepository(private val network:WebTransport,private val works:WorkS
         val coldBrowse=persist&&!force&&siteId==null&&cursors.isEmpty()&&latest.items.isEmpty()
         if(pending.isNotEmpty()&&!withContext(Dispatchers.IO){networkAvailable()}){
             val offline=pending.map{SiteFailure(it.site.id,FailureKind.NETWORK,"İnternet bağlantısı yok")}
+            // The saved provider stamps may already be expired. Give this failed read
+            // the same short retry window as other failures, rather than reopening it
+            // on every screen visit while the device remains offline.
+            val now=System.currentTimeMillis()
+            visit?.validUntil=minOf(pageValidUntil.takeIf{it>now}?:Long.MAX_VALUE,now+30_000)
             send(latest.copy(failures=offline,completedSites=requested.size))
             return@channelFlow
         }
@@ -139,7 +144,7 @@ class CatalogRepository(private val network:WebTransport,private val works:WorkS
             try{supervisorScope { pending.forEach { p -> launch {
                 // Waiting for a slot is outside the per-site deadline.
                 val id=p.site.id
-                val (row,failure)=siteSlots.withSlot(id.takeIf{coldBrowse}) {
+                val (row,failure)=siteSlots.withSlot(id) {
                     val started=System.nanoTime()
                     var result:CatalogPage?=null;var error:SiteFailure?=null
                     val ticket=availability.request(id)
@@ -184,7 +189,7 @@ class CatalogRepository(private val network:WebTransport,private val works:WorkS
                         if(attempted.size>=12)null else withContext(parsing){ContentIdentity.verificationCandidates(latest.items.flatMap{it.alternatives}.filter{it.ref.id in eligible},query,eligible.size)}
                             .firstOrNull{it.ref.id !in attempted}?.also{attempted.add(it.ref.id)}
                     }?:break
-                    try{val checked=siteSlots.withSlot{provider(c.ref.siteId).detail(c).card};lock.withLock{
+                    try{val checked=siteSlots.withSlot(c.ref.siteId){provider(c.ref.siteId).detail(c).card};lock.withLock{
                             val row=rows[c.ref.siteId]?:return@withLock
                             rows[c.ref.siteId]=row.copy(cards=row.cards.map{if(it.ref.id==c.ref.id)checked.copy(poster=it.poster.ifBlank{checked.poster}) else it});latest=snapshot();send(latest)
                     }}catch(e:CancellationException){throw e}catch(_:Exception){}

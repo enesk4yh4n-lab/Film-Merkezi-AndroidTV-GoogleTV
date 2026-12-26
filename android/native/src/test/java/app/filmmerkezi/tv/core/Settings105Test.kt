@@ -26,7 +26,7 @@ class Settings105Test {
     @Test fun newHomeRowsAreVisibleAndPreserveTheSavedOrdering(){
         val old=listOf("library","movies","continue","series","following")
         val settings=SettingsCodec.read(mapOf("rowOrder" to old.joinToString("|"),"hiddenRows" to setOf("movies")))
-        assertEquals(old+listOf("animation","drama-short"),settings.rowOrder)
+        assertEquals(old+listOf("collections","animation","drama-short"),settings.rowOrder)
         assertEquals(setOf("movies"),settings.hiddenRows)
     }
     @Test fun separateCardKeysDoNotChangeWorkOrRemoveOtherSites(){

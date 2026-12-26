@@ -1,0 +1,8 @@
+<resources>
+    <string name="iptv_kind_live">Live</string>
+    <string name="iptv_kind_movies">IPTV Movies</string>
+    <string name="iptv_kind_series">IPTV Series</string>
+    <string name="iptv_media_search">Search content</string>
+    <string name="iptv_media_preview">Select content and press OK to watch</string>
+    <string name="iptv_media_result_count">%1$d items</string>
+</resources>

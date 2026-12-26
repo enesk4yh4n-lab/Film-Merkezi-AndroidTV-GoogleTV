@@ -21,7 +21,16 @@ object UpdateProtocol {
     internal const val IPTV_SCHEMA=4 // Internal discriminator. IPTV has its own wire schema 1.
     const val INDEX_LIMIT=1024*1024
     const val MODULE_LIMIT=4*1024*1024
-    fun sha(bytes:ByteArray)=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it.toInt()and 255)}
+    fun sha(bytes:ByteArray):String {
+        val digest=MessageDigest.getInstance("SHA-256").digest(bytes)
+        val hex="0123456789abcdef"
+        return CharArray(digest.size*2).also { output ->
+            digest.forEachIndexed { index, byte ->
+                val value=byte.toInt() and 255
+                output[index*2]=hex[value ushr 4];output[index*2+1]=hex[value and 15]
+            }
+        }.concatToString()
+    }
     fun fingerprint(key:String)=sha(Base64.getDecoder().decode(key))
     fun verify(bytes:ByteArray,signature:String,key:String){
         require(signature.length<=2048){"İmza boyutu geçersiz"}
@@ -74,7 +83,7 @@ object UpdateProtocol {
     private fun allowedKind(schema:Int,type:String,id:String)=when {
         schema==IPTV_SCHEMA -> type=="iptv"&&id.matches(Regex("iptv[0-9]{3}"))
         schema==1 -> type in setOf("site","resolver")
-        type=="site" -> id.matches(Regex("p[0-9]{3}"))
+        type=="site" -> id.matches(Regex("[pc][0-9]{3}"))
         schema==3&&type=="resolver" -> id.matches(Regex("component-[a-z][a-z0-9-]{0,47}"))
         else -> false
     }

@@ -142,6 +142,17 @@ class NativePlayerRegressionTest {
                 requireState(later.isNull("error") && later.optInt("sourceSwitches") == 0 && !later.optBoolean("isPlaying"), "Pause triggered watchdog recovery")
                 instrumentation.runOnMainSync { activity.resumePlaybackForTest() }; row.put("resumed", playing(7000))
             }
+            checkCase("seek fallback preserves the requested position") { row ->
+                start(source("seek-outage"), source("seek-fallback")); playing(4000)
+                URL("$base/case/$prefix-seek-outage/control?outageMs=60000").readText()
+                instrumentation.runOnMainSync { activity.seekPlaybackForTest(35000) }
+                val s = awaitState(50000) {
+                    it.optInt("sourceIndex") == 1 && it.optBoolean("isPlaying") && it.optLong("positionMs") >= 35000
+                }
+                row.put("playing", s)
+                requireState(s.optInt("sourceSwitches") == 1 && s.isNull("error"),
+                    "Fallback discarded the in-flight seek target")
+            }
             checkCase("Home and return preserve position and pause") { row ->
                 start(source("lifecycle")); playing(4000)
                 val states = JSONArray()

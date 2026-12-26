@@ -1,0 +1,16 @@
+<resources>
+    <string name="iptv_phone_add">Add from phone</string>
+    <string name="iptv_phone_title">Add playlist from phone</string>
+    <string name="iptv_phone_start">Creating pairing code…</string>
+    <string name="iptv_phone_info">Scan the QR code or visit the address and enter the code. The playlist is added only after you approve it on the TV.</string>
+    <string name="iptv_phone_wait">Waiting for phone · %1$s</string>
+    <string name="iptv_phone_offer">Add this playlist?</string>
+    <string name="iptv_phone_accept">Add</string>
+    <string name="iptv_phone_retry">Create new code</string>
+    <string name="iptv_phone_busy">Adding playlist…</string>
+    <string name="iptv_phone_success">Playlist added.</string>
+    <string name="iptv_phone_expired">The code expired. Create a new code.</string>
+    <string name="iptv_phone_rate">Too many attempts. Retry in one minute.</string>
+    <string name="iptv_phone_format">Could not read the playlist. Check the address or file on your phone.</string>
+    <string name="iptv_phone_network">Could not reach the pairing service. Retry.</string>
+</resources>

@@ -20,7 +20,7 @@ internal class XtreamAccount(val username: String, val password: String, val cat
     init {
         require(username.length in 1..120 && password.length in 1..160)
         require(category.length <= 80 && category.none(Char::isISOControl))
-        require(categoryId.isEmpty() || categoryId.matches(Regex("[0-9]{1,18}")))
+        require(categoryId.isEmpty() || categoryId.matches(Regex("(?:(?:vod|series):)?[0-9]{1,18}")))
         require(listOf(username, password).all { it !in setOf(".", "..") && it.none(Char::isISOControl) })
     }
 
@@ -35,6 +35,9 @@ internal class XtreamAccount(val username: String, val password: String, val cat
 }
 
 internal object XtreamIptv {
+    fun categoryKind(id:String)=when(id.substringBefore(':',"")){"vod"->IptvMediaKind.VOD;"series"->IptvMediaKind.SERIES;else->IptvMediaKind.LIVE}
+    fun categoryNumber(id:String)=id.substringAfter(':',id).also{require(it.matches(Regex("[0-9]{1,18}")))}
+    fun categoryKey(kind:IptvMediaKind,id:String)=if(kind==IptvMediaKind.LIVE)id else "${kind.name.lowercase(java.util.Locale.ROOT)}:$id"
     data class Category(val id: String, val name: String)
     data class Login(val transportStream: Boolean, val categories: List<Category>)
     class Rejected : Exception()
@@ -46,14 +49,17 @@ internal object XtreamIptv {
             ?.let { if (it.encodedPath.endsWith('/')) it else it.newBuilder().addPathSegment("").build() }
     }
 
-    fun media(base: HttpUrl, account: XtreamAccount, id: String): HttpUrl =
-        base.newBuilder().addPathSegment("live").addPathSegment(account.username).addPathSegment(account.password)
-            .addPathSegment("$id.${if (account.transportStream) "ts" else "m3u8"}").build()
+    fun media(base: HttpUrl, account: XtreamAccount, id: String,kind:IptvMediaKind=IptvMediaKind.LIVE,extension:String="mp4"): HttpUrl =
+        base.newBuilder().addPathSegment(when(kind){IptvMediaKind.LIVE->"live";IptvMediaKind.VOD->"movie";IptvMediaKind.SERIES->"series"})
+            .addPathSegment(account.username).addPathSegment(account.password)
+            .addPathSegment("$id.${if(kind==IptvMediaKind.LIVE){if(account.transportStream)"ts"else"m3u8"}else extension.also{require(it.matches(Regex("[a-zA-Z0-9]{1,8}")))}}").build()
 
     suspend fun readCategory(base: HttpUrl, account: XtreamAccount, id: String): List<XtreamChannelCache.Entry> {
-        require(id.matches(Regex("[0-9]{1,18}")))
-        val url = account.endpoint(base, "player_api.php", "get_live_streams").newBuilder()
-            .addQueryParameter("category_id", id).build()
+        val number=categoryNumber(id)
+        val kind=categoryKind(id)
+        val action=when(kind){IptvMediaKind.LIVE->"get_live_streams";IptvMediaKind.VOD->"get_vod_streams";IptvMediaKind.SERIES->"get_series"}
+        val url = account.endpoint(base, "player_api.php", action).newBuilder()
+            .addQueryParameter("category_id", number).build()
         val body = UserIptvNetwork.fetchBytes(url, 3 * 1024 * 1024, UserIptvNetwork.xtreamClient(base, media = false), 12)
             .first.toString(Charsets.UTF_8)
         val rows = JSONArray(body)
@@ -63,19 +69,20 @@ internal object XtreamIptv {
             for (index in 0 until rows.length()) {
                 val row = rows.optJSONObject(index) ?: continue
                 val category = row.optString("category_id")
-                if (category.isNotBlank() && category != "null" && category != id) continue
-                val stream = row.optString("stream_id")
+                if (category.isNotBlank() && category != "null" && category != number) continue
+                val stream = row.optString(if(kind==IptvMediaKind.SERIES)"series_id"else"stream_id")
                 val name = row.optString("name").takeUnless { it == "null" }.orEmpty()
                     .filterNot(Char::isISOControl).trim().take(160)
                 if (!stream.matches(Regex("[0-9]{1,18}")) || name.isBlank() || !seen.add(stream)) continue
                 val guide = row.optString("epg_channel_id").takeUnless { it == "null" }.orEmpty()
                     .filterNot(Char::isISOControl).trim().take(160)
-                val logo = UserIptvNetwork.publicAddress(row.optString("stream_icon"))?.takeUnless {
+                val logo = UserIptvNetwork.publicAddress(row.optString("stream_icon").ifBlank{row.optString("cover")})?.takeUnless {
                     val sensitive = setOf(account.username, account.password)
                     it.pathSegments.any(sensitive::contains) ||
                         it.queryParameterNames.any { name -> it.queryParameterValues(name).any(sensitive::contains) }
                 }?.toString().orEmpty()
-                add(XtreamChannelCache.Entry(stream, name, guide, logo))
+                val extension=row.optString("container_extension","mp4").takeIf{it.matches(Regex("[a-zA-Z0-9]{1,8}"))}?:"mp4"
+                add(XtreamChannelCache.Entry(stream, name, guide, logo,extension))
             }
         }.also { require(rows.length() == 0 || it.isNotEmpty()) }
     }
@@ -90,17 +97,43 @@ internal object XtreamIptv {
             setOf("expired", "disabled", "banned")) throw Rejected()
         val format = info.optJSONArray("allowed_output_formats")
         val outputs = (0 until (format?.length() ?: 0)).map { format!!.optString(it).lowercase(java.util.Locale.ROOT) }
-        val categories = try {
-            val rows = JSONArray(read("get_live_categories", 512 * 1024))
+        val categories = IptvMediaKind.entries.flatMap { kind -> try {
+            val action=when(kind){IptvMediaKind.LIVE->"get_live_categories";IptvMediaKind.VOD->"get_vod_categories";IptvMediaKind.SERIES->"get_series_categories"}
+            val rows = JSONArray(read(action, 512 * 1024))
             (0 until rows.length()).mapNotNull { index ->
                 val row = rows.optJSONObject(index) ?: return@mapNotNull null
                 val id = row.optString("category_id")
                 val name = row.optString("category_name").filterNot(Char::isISOControl).trim().take(80)
-                if (id.matches(Regex("[0-9]{1,18}")) && name.isNotBlank()) Category(id, name) else null
+                if (id.matches(Regex("[0-9]{1,18}")) && name.isNotBlank()) Category(categoryKey(kind,id), name) else null
             }.distinctBy { it.id }.take(1000)
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { emptyList() }
+        catch (_: Exception) { emptyList() } }
         return Login("ts" in outputs && "m3u8" !in outputs && "hls" !in outputs, categories)
+    }
+    data class SeriesEpisode(val id:String,val title:String,val season:Int?,val number:Int?,val extension:String)
+    fun parseSeriesEpisodes(body:String):List<SeriesEpisode> {
+        val groups=JSONObject(body).getJSONObject("episodes")
+        require(groups.length()<=1000)
+        val result=mutableListOf<SeriesEpisode>()
+        for(season in groups.keys()) {
+            val rows=groups.optJSONArray(season)?:continue
+            require(result.size+rows.length()<=30_000)
+            for(index in 0 until rows.length()) {
+                val row=rows.optJSONObject(index)?:continue
+                val id=row.optString("id").takeIf{it.matches(Regex("[0-9]{1,18}"))}?:continue
+                val number=row.optString("episode_num").toIntOrNull()?.takeIf{it>0}
+                val seasonNumber=(row.optString("season").toIntOrNull()?:season.toIntOrNull())?.takeIf{it>=0}
+                val extension=row.optString("container_extension","mp4").takeIf{it.matches(Regex("[a-zA-Z0-9]{1,8}"))}?:"mp4"
+                result.add(SeriesEpisode(id,row.optString("title").filterNot(Char::isISOControl).take(160),seasonNumber,number,extension))
+            }
+        }
+        return result.distinctBy{it.id}.sortedWith(compareBy<SeriesEpisode>{it.season?:Int.MAX_VALUE}.thenBy{it.number?:Int.MAX_VALUE}.thenBy{it.id})
+    }
+    suspend fun seriesEpisodes(base:HttpUrl,account:XtreamAccount,id:String):List<SeriesEpisode> {
+        require(id.matches(Regex("[0-9]{1,18}")))
+        val url=account.endpoint(base,"player_api.php","get_series_info").newBuilder().addQueryParameter("series_id",id).build()
+        val body=UserIptvNetwork.fetchBytes(url,3*1024*1024,UserIptvNetwork.xtreamClient(base,media=false),12).first.toString(Charsets.UTF_8)
+        return parseSeriesEpisodes(body)
     }
 
     suspend fun playlist(base: HttpUrl, account: XtreamAccount, fetch: (suspend (HttpUrl) -> JSONArray)? = null): String =

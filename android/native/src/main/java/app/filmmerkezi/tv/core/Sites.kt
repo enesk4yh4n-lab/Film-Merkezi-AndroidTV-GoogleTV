@@ -66,7 +66,7 @@ object Sites {
     internal fun catalogPackageId(id:String)=configuration.catalog[id]?.packageId?:id
     fun displayCode(id:String):String {
         val code=catalogPackageId(id)
-        return if(code.matches(Regex("p[0-9]{3}")))code.uppercase(java.util.Locale.ROOT) else "P???"
+        return if(code.matches(Regex("[pc][0-9]{3}")))code.uppercase(java.util.Locale.ROOT) else "P???"
     }
     internal fun catalogRevision(id:String)=configuration.catalog[id]?.revision.orEmpty()
     internal fun standalone(siteId: String) = configuration.catalog[siteId]?.standalone == true

@@ -1,5 +1,7 @@
 # Film Merkezi Android — katalog ve eklenti çalışmaları
 
+- **Dil:** Kullanıcı Türkçe konuşuyor; tüm yanıtlar ve yazışmalar Türkçe olmalı. Bu tercih kalıcıdır, unutulmayacak.
+
 - Eklenti, katalog, koleksiyon, sezon/bölüm veya birleştirme işine başlamadan [içerik verisi ve birleştirme kurallarını](docs/eklenti-veri-ve-birlestirme-kurallari.md) ve [Android SDK sözleşmesini](docs/android-plugin-sdk.md) oku.
 - Sitede bulunan ayırt edici alanları al; eksik veri uydurma. IMDb puanı kimlik değildir. Film, dizi, bölüm ve koleksiyon kapsamlarını koru; bölüm kaynakları başka bölüme geçiş seçeneği olamaz.
 - Kaynak envanterini test içeriği başına tut. İlk başarılı kaynakta diğerlerini atlama. Çözümleme, ilk görüntü ve ilerleme sonuçlarını ayır; erişilemeyen/desteklenmeyen kaynakları gerekçesiyle raporla.

@@ -3,6 +3,9 @@ Film Merkezi Android — native runtime notices
 Kotlin, kotlinx.coroutines, AndroidX and Media3, OkHttp, Okio, jsoup, and Android desugared library notices follow.
 QuickJS, Tizen, browser scripts and Node development tools are not shipped in this APK.
 
+ZXing Core 3.4.1 — QR code generation. Copyright ZXing authors.
+Licensed under the Apache License, Version 2.0; the full Apache license text is included below.
+
 
 ===== AndroidX-Media3.txt =====
 

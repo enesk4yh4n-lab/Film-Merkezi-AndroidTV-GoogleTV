@@ -24,8 +24,13 @@ class ReportedNavigationTest {
             ModuleRuntime.stop();manager.store.commit{restore(it,JSONObject().put("schemaVersion",1).put("repositories",JSONObject()).put("packages",JSONObject()))};ModuleRuntime.register(manager.store.snapshot())
             empty.start(customData=UpdateTestData.empty());empty.waitFor{empty.activity.hasWindowFocus()}
             // The activity keeps its local data fixture; render the actual production empty-install branch.
-            empty.main{TvActivity.dataFactoryForTests=null;empty.activity.findViewById<View>(R.id.tv_nav_movies).performClick();empty.activity.findViewById<View>(R.id.tv_nav_home).performClick()}
-            val cta=empty.activity.window.decorView.getFocusables(View.FOCUS_FORWARD).single{it is android.widget.Button&&it.text.toString()==empty.context.getString(R.string.updates_add_repository)}
+            empty.main{
+                TvActivity.dataFactoryForTests=null
+                empty.activity.findViewById<View>(R.id.tv_nav_library).performClick()
+                empty.activity.findViewById<View>(R.id.tv_nav_home).performClick()
+            }
+            empty.waitFor(6000){empty.tag("catalog:add-repository")?.isShown==true}
+            val cta=checkNotNull(empty.tag("catalog:add-repository"))
             check("no_repository_nav_down_reaches_add_repository") {id(empty,R.id.tv_nav_home);key(empty,KeyEvent.KEYCODE_DPAD_DOWN);empty.main{assertSame(cta,empty.activity.currentFocus)}}
             check("no_repository_right_column_reaches_add_repository") {id(empty,R.id.tv_site_picker);key(empty,KeyEvent.KEYCODE_DPAD_DOWN);empty.main{assertSame(cta,empty.activity.currentFocus)}}
             check("no_repository_action_opens_update_center") {
@@ -57,15 +62,33 @@ class ReportedNavigationTest {
                 key(f,KeyEvent.KEYCODE_DPAD_UP);f.main{assertSame(f.tag("catalog:responses"),f.activity.currentFocus)}
             }
             f.main{f.activity.settingsForTest();f.tag("settings-category:updates").requestFocus()};f.waitFor{f.activity.hasWindowFocus()&&f.activity.updateCenterForTest()?.actionKeys()?.contains("repositories")==true}
-            check("update_center_root_up_reaches_settings_back") {
-                key(f,KeyEvent.KEYCODE_DPAD_RIGHT);f.waitFor{f.tag("updates:application")?.hasFocus()==true};key(f,KeyEvent.KEYCODE_DPAD_UP);f.main{assertSame(f.tag("updates:technical"),f.activity.currentFocus)}
-                key(f,KeyEvent.KEYCODE_DPAD_DOWN);f.waitFor{f.tag("updates:application")?.hasFocus()==true}
+            check("update_center_header_returns_to_its_aligned_cards") {
+                suspend fun expect(key:String)=f.waitFor(5000){f.tag("updates:$key")?.hasFocus()==true}
+                val repositoryFirst=manager.store.repositoryCount==0
+                key(f,KeyEvent.KEYCODE_DPAD_RIGHT)
+                expect(if(repositoryFirst)"repositories" else "application")
+                if(!repositoryFirst)key(f,KeyEvent.KEYCODE_DPAD_RIGHT)
+                expect("repositories")
+                key(f,KeyEvent.KEYCODE_DPAD_UP)
+                expect("back")
+                key(f,KeyEvent.KEYCODE_DPAD_DOWN)
+                expect("repositories")
+                key(f,KeyEvent.KEYCODE_DPAD_LEFT)
+                expect("application")
+                key(f,KeyEvent.KEYCODE_DPAD_UP)
+                expect("technical")
+                key(f,KeyEvent.KEYCODE_DPAD_DOWN)
+                expect("application")
             }
-            f.main{f.activity.updateCenterForTest()!!.requestKey("technical")};f.waitFor{f.tag("updates:technical")?.hasFocus()==true};key(f,KeyEvent.KEYCODE_DPAD_CENTER);f.waitFor{f.tag("updates:diagnostics")!=null}
-            check("nested_update_back_reaches_outer_back_and_returns") {
-                f.main{f.activity.updateCenterForTest()!!.focusFirst()};key(f,KeyEvent.KEYCODE_DPAD_UP);f.waitFor{f.tag("updates:back")?.hasFocus()==true}
-                key(f,KeyEvent.KEYCODE_DPAD_UP);f.main{assertSame(f.tag("updates:technical"),f.activity.currentFocus)}
-                key(f,KeyEvent.KEYCODE_DPAD_DOWN);f.waitFor{f.tag("updates:back")?.hasFocus()==true}
+            check("advanced_dialog_back_reaches_header_and_restores_focus") {
+                f.main{f.activity.updateCenterForTest()!!.requestKey("technical")}
+                f.waitFor(6000){f.tag("updates:technical")?.hasFocus()==true}
+                key(f,KeyEvent.KEYCODE_DPAD_CENTER)
+                f.waitFor(6000){f.activity.settingsDialogForTest()?.currentFocus?.tag=="classic-dialog-row:0"}
+                key(f,KeyEvent.KEYCODE_DPAD_UP)
+                f.waitFor(6000){f.activity.settingsDialogForTest()?.currentFocus?.tag=="classic-dialog:back"}
+                key(f,KeyEvent.KEYCODE_DPAD_CENTER)
+                f.waitFor(6000){f.activity.settingsDialogForTest()?.isShowing!=true&&f.tag("updates:technical")?.hasFocus()==true}
             }
         }finally{File(f.context.getExternalFilesDir(null),"reported-navigation.json").writeText(results.toString(2));f.close()}
         assertTrue(results.toString(2),(0 until results.length()).all{results.getJSONObject(it).getBoolean("passed")})

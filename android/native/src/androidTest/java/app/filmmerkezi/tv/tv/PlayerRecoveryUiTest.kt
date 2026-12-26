@@ -42,17 +42,20 @@ class PlayerRecoveryUiTest {
         val installed=Sites.all
         val card=fixture.card
         val id="recovery-${if(automatic)"auto" else "manual"}-${SystemClock.elapsedRealtime()}"
-        val base="http://10.0.2.2:8776/case/$id"
+        val base="${localPlayerFixture(8776)}/case/$id"
         val primary=SourceOption("filmcibaba|fixture|primary",card.ref,"Yerel ana kaynak",card.ref.pageUrl)
         val backup=SourceOption("filmcibaba|fixture|backup",card.ref,"Yerel yedek kaynak",card.ref.pageUrl)
         val backupResolutions=AtomicInteger()
         val savedProgress=AtomicReference<Pair<Long,Long>?>()
         val data=object:TvData by RemoteAuditData(){
             override fun browse(kind:ContentKind,cursors:Map<String,PageCursor>)=flowOf(UnifiedPage(listOf(UnifiedItem(card.workId,card,listOf(card))),emptyMap(),emptyList()))
+            override fun browseSite(siteId:String,kind:ContentKind,cursors:Map<String,PageCursor>)=browse(kind,cursors)
             override fun filteredBrowse(siteId:String,query:CatalogQuery,cursors:Map<String,PageCursor>)=browse(query.kind,cursors)
             override suspend fun records()=emptyList<LibraryRecord>()
             override suspend fun savePlayback(cp:PlaybackCheckpoint,position:Long,duration:Long){savedProgress.set(position to duration)}
             override fun episodeSourcePool(item:UnifiedItem,crossSite:Boolean,gate:suspend()->Unit)=flowOf(SourcePool(listOf(primary,backup),false))
+            override fun refreshSourcePool(card:Card,item:UnifiedItem?,initial:List<SourceOption>,crossSite:Boolean,gate:suspend()->Unit)=
+                episodeSourcePool(item?:UnifiedItem(card.workId,card,listOf(card)),crossSite,gate)
             override suspend fun resolve(option:SourceOption):ResolvedSource {
                 val isBackup=option.id==backup.id
                 if(isBackup){backupResolutions.incrementAndGet();delay(500)}
@@ -66,6 +69,7 @@ class PlayerRecoveryUiTest {
         val name=if(automatic)"auto" else "manual"
         fun selection(type:Int)=fixture.activity.playbackSessionForTest().trackChoices(type).firstOrNull{it.selected}?.format?.language
         try{
+            Sites.installed(Sites.defaults.filter{it.id==card.ref.siteId})
             fixture.start(AppSettings(entry="RESTART",automaticSources=automatic,rememberTracks=false,sourceScan=SourceScanProfile.SELECTED,
                 player=PlaybackSettings(controlsSeconds=0)),customData=data)
             fixture.main{fixture.activity.findViewById<View>(R.id.tv_nav_series).performClick()}
@@ -76,7 +80,9 @@ class PlayerRecoveryUiTest {
                 fixture.main{fixture.activity.classicOverlayForTest()!!.select(primary.id)}
             }
             fixture.waitFor{val s=fixture.activity.snapshotForUiTest();s.optString("sourceId")==primary.id&&s.optBoolean("firstFrame")&&s.optBoolean("isPlaying")}
-            val engine=fixture.snap().getInt("engineIdentity")
+            val initial=fixture.snap()
+            val engine=initial.getInt("engineIdentity")
+            evidence.put("initialFirstFrameMs",initial.getLong("firstFrameMs"))
             fixture.waitFor{fixture.activity.playbackSessionForTest().trackChoices(C.TRACK_TYPE_TEXT).size>=2}
             fixture.main{
                 val player=fixture.activity.playbackSessionForTest()

@@ -18,15 +18,26 @@ function build({ output, keyFile, artifact, minApp, revision, version, ids }) {
   if (!Number.isInteger(minApp) || minApp < 1 || !Number.isInteger(revision) || revision < 1 ||
       !validVersion.test(version) || Number(version.split('.')[0]) < 3) throw new Error('Invalid revision or site version below 3.0.0');
   const signingKey = crypto.createPrivateKey(fs.readFileSync(keyFile));
+  if (signingKey.asymmetricKeyType !== 'rsa' || signingKey.asymmetricKeyDetails.modulusLength < 2048) {
+    throw new Error('Use a separate RSA QA publisher key of at least 2048 bits');
+  }
   const publicKey = crypto.createPublicKey(signingKey).export({ type: 'spki', format: 'der' }).toString('base64');
   const production = read(path.join(repository, indexFile));
   if (production.publicKey === publicKey) throw new Error('Use a separate QA key');
-  const allowed = new Set([...production.packages.map(item => item.id), 'p024', 'p025']);
+  const allowed = new Set([...production.packages.map(item => item.id), 'p024', 'p025', 'p026']);
   if (!ids.length || new Set(ids).size !== ids.length || ids.some(id => !allowed.has(id))) {
     throw new Error('Invalid QA package list');
   }
+  const sourceSpecs = new Map();
+  for (const id of ids) {
+    const spec = read(path.join(repository, 'single-packages', id, 'source.json'));
+    if (spec.id !== id) throw new Error('Package source mismatch: ' + id);
+    if (spec.retired === true) throw new Error('Package is retired: ' + id);
+    sourceSpecs.set(id, spec);
+  }
   const jar = fs.readFileSync(artifact);
   const youtubeSites = new Set(['p006', 'p012', 'p013', 'p017', 'p020', 'p025']);
+  for(const [id,spec] of sourceSpecs)if(spec.requiresYoutube===false)youtubeSites.delete(id);
   const youtubeArtifact = process.env.FM_QA_YOUTUBE_JAR;
   const youtubeJar = youtubeArtifact ? fs.readFileSync(youtubeArtifact) : null;
   for (const bytes of [jar, youtubeJar].filter(Boolean)) {
@@ -37,6 +48,9 @@ function build({ output, keyFile, artifact, minApp, revision, version, ids }) {
   const policySource = localPolicy ? fs.realpathSync(localPolicy) : path.join(repository, 'shared/network-policy.source.json');
   if (localPolicy && !policySource.startsWith(reports + path.sep)) throw new Error('Use a local QA policy under reports');
   const policy = read(policySource);
+  for (const [id, spec] of sourceSpecs) {
+    if (spec.minNetworkPolicyRevision > policy.revision) throw new Error('Package source mismatch: ' + id);
+  }
   fs.mkdirSync(output);
   function write(relative, bytes) {
     const file = path.join(output, relative);
@@ -108,8 +122,7 @@ function build({ output, keyFile, artifact, minApp, revision, version, ids }) {
   }
   for (const id of ids.sort()) {
     const directory = path.join(repository, 'single-packages', id);
-    const spec = read(path.join(directory, 'source.json'));
-    if (spec.id !== id || spec.minNetworkPolicyRevision > policy.revision) throw new Error('Package source mismatch: ' + id);
+    const spec = sourceSpecs.get(id);
     const site = { ...spec.site };
     if (site.embeddedPlayback?.profile === 'interactive-episode-hls-v1') {
       if (id !== 'p018' || minApp < 52) throw new Error('Interactive P018 playback requires QA APK 52');
@@ -136,7 +149,8 @@ function build({ output, keyFile, artifact, minApp, revision, version, ids }) {
   }
   packages.sort((a, b) => a.id.localeCompare(b.id));
   sign(indexFile, { schemaVersion: 3, platform: 'android', runtime: 'kotlin-dex-v3',
-    id: 'qa-standalone', name: 'Film Merkezi bağımsız eklenti QA', publicKey, revision, networkPolicy, packages });
+    id: 'qa-standalone', name: 'Film Merkezi bağımsız eklenti QA', publicKey, revision, networkPolicy, packages,
+    ...(process.env.FM_QA_PUBLIC_LIVE_MEDIA === '1' ? { publicLiveMedia: true } : {}) });
   console.log('QA repository:', packages.map(item => item.id).join(', '), 'index', revision, 'policy', policy.revision);
 }
 

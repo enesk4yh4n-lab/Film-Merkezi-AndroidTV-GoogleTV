@@ -16,6 +16,9 @@ import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Timeline
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -23,6 +26,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.DecoderReuseEvaluation
@@ -33,6 +38,8 @@ import org.json.JSONObject
 import java.util.TreeMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
+
+private const val MEDIA3_SEEK_LOAD_GRACE_MS = 45_000L
 
 /** One Media3 engine at a time. Metadata/JS lifetimes do not own the playback state machine. */
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
@@ -56,6 +63,7 @@ internal class PlaybackSession(
         fun onTracksAvailable() {}
         fun onSourcesExhausted(message:String) {}
         fun onFirstFrame() {}
+        fun onActiveSource(source:JSONObject?) {}
         fun describeResolutionError(error: Throwable): String? = null
     }
     fun interface SourceLookup {
@@ -73,6 +81,7 @@ internal class PlaybackSession(
     private var automaticSwitchPending = false
     private val handler = Handler(Looper.getMainLooper())
     private val guard = PlaybackGuard(startupTimeoutMs, stallTimeoutMs)
+    private val mediaLoads = mutableMapOf<Long, android.net.Uri>()
     private var sources = emptyList<JSONObject>()
     private var originals=emptyList<JSONObject>()
     private var previousSource:String?=null
@@ -454,7 +463,9 @@ internal class PlaybackSession(
                         }
                         if (reason == Player.DISCONTINUITY_REASON_SEEK&&attemptPrepared&&new.mediaItem?.mediaId=="attempt-$attempt") {
                             position=new.positionMs.coerceAtLeast(0)
-                            guard.reset(SystemClock.elapsedRealtime(),position,p.videoDecoderCounters?.renderedOutputBufferCount?:0)
+                            val now=SystemClock.elapsedRealtime()
+                            guard.reset(now,position,p.videoDecoderCounters?.renderedOutputBufferCount?:0)
+                            guard.deferFailuresUntil(now+MEDIA3_SEEK_LOAD_GRACE_MS)
                         }
                     }
                     override fun onPlaybackStateChanged(state: Int) {
@@ -477,6 +488,20 @@ internal class PlaybackSession(
                         if(!active||p!==player||!attemptPrepared)return false
                         val id=if(time.timeline.isEmpty)p.currentMediaItem?.mediaId else time.timeline.getWindow(time.windowIndex,Timeline.Window()).mediaItem.mediaId
                         return id=="attempt-$attempt"
+                    }
+                    override fun onLoadStarted(time: AnalyticsListener.EventTime, info: LoadEventInfo, data: MediaLoadData) {
+                        if (belongs(time) && data.dataType == C.DATA_TYPE_MEDIA && data.trackType != C.TRACK_TYPE_TEXT)
+                            mediaLoads[info.loadTaskId] = info.dataSpec.uri
+                    }
+                    override fun onLoadCompleted(time: AnalyticsListener.EventTime, info: LoadEventInfo, data: MediaLoadData) {
+                        mediaLoads.remove(info.loadTaskId)
+                    }
+                    override fun onLoadCanceled(time: AnalyticsListener.EventTime, info: LoadEventInfo, data: MediaLoadData) {
+                        mediaLoads.remove(info.loadTaskId)
+                    }
+                    override fun onLoadError(time: AnalyticsListener.EventTime, info: LoadEventInfo, data: MediaLoadData,
+                        error: java.io.IOException, canceled: Boolean) {
+                        if (canceled) mediaLoads.remove(info.loadTaskId)
                     }
                     override fun onRenderedFirstFrame(time:AnalyticsListener.EventTime,output:Any,renderTimeMs:Long){
                         if(!belongs(time))return
@@ -575,6 +600,7 @@ internal class PlaybackSession(
         sourceState(if(source.optString("url").isBlank())"resolving"else "ready")
         manual.clear();endedNotified=false
         attempt++; val token = attempt
+        mediaLoads.clear()
         finishLookup(cancel=true)
         recovering = false; firstFrame = false; firstFrameMs = null; attemptPrepared=false; attemptStartedMs = SystemClock.elapsedRealtime()
         attemptHadProgress = false; headerVariant = null; httpCode = null; videoCodec = null; videoDecoder = null; videoCapabilityProbe = null
@@ -633,6 +659,23 @@ internal class PlaybackSession(
             }.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
                 .writeTimeout(12, TimeUnit.SECONDS).callTimeout(0, TimeUnit.MILLISECONDS).build()
             val ds = OkHttpDataSource.Factory(NetworkPermissionGate.client(http,"playback")).setDefaultRequestProperties(headers)
+                .setTransferListener(object : TransferListener {
+                    private val last = java.util.concurrent.atomic.AtomicLong()
+                    override fun onTransferInitializing(source: DataSource, spec: DataSpec, network: Boolean) {}
+                    override fun onTransferStart(source: DataSource, spec: DataSpec, network: Boolean) {}
+                    override fun onTransferEnd(source: DataSource, spec: DataSpec, network: Boolean) {}
+                    override fun onBytesTransferred(source: DataSource, spec: DataSpec, network: Boolean, bytes: Int) {
+                        if (!network || bytes <= 0) return
+                        val now = SystemClock.elapsedRealtime()
+                        val previous = last.get()
+                        if (now - previous < 250 || !last.compareAndSet(previous, now)) return
+                        handler.post {
+                            if (token == attempt && p === player && !suspended && !terminal &&
+                                p.playbackState == Player.STATE_BUFFERING && mediaLoads.values.any { it == spec.uri })
+                                guard.mediaProgress(now)
+                        }
+                    }
+                })
             if (ordinal == 0) previewFactory=ds
             val factory = DefaultMediaSourceFactory(ds).setLoadErrorHandlingPolicy(PlaybackLoadPolicy())
             val mime = when {
@@ -658,6 +701,7 @@ internal class PlaybackSession(
             return item to PlaybackMediaSources.create(part, factory, item)
         }
         navigation=PlaybackNavigation.read(source)
+        listener.onActiveSource(source)
         val activeId=source.optString("id")
         if(currentSourceId!=null&&currentSourceId!=activeId)previousSource=currentSourceId
         currentSourceId=activeId
@@ -696,6 +740,7 @@ internal class PlaybackSession(
         player?.let{it.stop();it.clearMediaItems()}
     }
     private fun stopAfterFailure(userMessage:Int){
+        listener.onActiveSource(null)
         waitingForSources=false;terminal=true;recovering=false;terminalError=lastFailure
         automaticSwitchPending=false
         parkFailedAttempt()
@@ -780,13 +825,15 @@ internal class PlaybackSession(
         event("resume"); createEngine(); loadCurrent()
     }
     private fun destroyEngine() {
+        mediaLoads.clear()
         handler.removeCallbacks(ticker)
         val old = player; player = null; listener.onEngineChanged(null); old?.release()
     }
     fun trimIdle() { mainThread(); if (!active) destroyEngine() }
     fun stopPlayback() {
+        listener.onActiveSource(null)
         navigation=PlaybackNavigation.empty;previewFactory=null;subtitleFiles=emptyMap()
-        mainThread(); attempt++; finishLookup(cancel=true);sourceLookup=null
+        mainThread(); attempt++; mediaLoads.clear(); finishLookup(cancel=true);sourceLookup=null
         handler.removeCallbacksAndMessages(null); finishRebuffer()
         player?.stop(); player?.clearMediaItems()
         sources = emptyList()
@@ -814,7 +861,7 @@ internal class PlaybackSession(
             "lastFailurePositionMs" to lastFailurePosition,
             "sourceIndex" to recovery.index, "sourceId" to sources.getOrNull(recovery.index)?.optString("id"),"sourceCount" to originals.size,
             "sourceSwitches" to switches, "sourceRestarts" to restarts, "enginesCreated" to enginesCreated,
-            "sourceRefreshes" to refreshes,"bufferProfile" to sessionBuffer.name,"automaticQuality" to automaticQuality,"subtitlePolicy" to subtitlePolicy.name,
+            "sourceRefreshes" to refreshes,"waitingForSources" to waitingForSources,"terminal" to terminal,"bufferProfile" to sessionBuffer.name,"automaticQuality" to automaticQuality,"subtitlePolicy" to subtitlePolicy.name,
             "bufferTargetBytes" to bufferTargetBytes,
             "diagnosticsEnabled" to diagnosticsEnabled,
             "engineInstancesUsed" to engineInstancesUsed, "engineIdentity" to p?.let(System::identityHashCode), "suspended" to suspended, "resolving" to resolving,

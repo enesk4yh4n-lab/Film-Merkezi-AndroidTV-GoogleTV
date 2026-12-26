@@ -29,13 +29,25 @@ internal class PlaybackGuard(private val startupMs: Long = 20000, private val st
     private var changedAt = 0L
     private var lastPosition = 0L
     private var lastFrames = 0
+    private var deferredUntil = 0L
+    private var mediaUntil = 0L
     fun reset(now: Long, position: Long = 0, frames: Int = 0) {
-        changedAt = now; lastPosition = position; lastFrames = frames
+        changedAt = now; lastPosition = position; lastFrames = frames; deferredUntil = 0; mediaUntil = 0
+    }
+    fun deferFailuresUntil(deadline: Long) { deferredUntil = maxOf(deferredUntil, deadline) }
+    /** Media3 has a 12-second read inactivity timeout. Active downloads may delay the
+     * picture watchdog, but trickling bytes cannot mask a missing picture past 60 seconds. */
+    fun mediaProgress(now: Long) {
+        mediaUntil = minOf(now + 12000L, changedAt + 60000L)
     }
     fun observe(now: Long, expectedToPlay: Boolean, firstFrame: Boolean, position: Long, frames: Int): PlaybackRecovery.Failure? {
         if (!expectedToPlay) { reset(now, position, frames); return null }
-        if (!firstFrame) return if (now - changedAt >= startupMs) PlaybackRecovery.Failure.STARTUP else null
+        if (!firstFrame) {
+            if (now < maxOf(deferredUntil, mediaUntil)) return null
+            return if (now - changedAt >= startupMs) PlaybackRecovery.Failure.STARTUP else null
+        }
         if (frames > lastFrames && position > lastPosition) reset(now, position, frames)
+        if (now < maxOf(deferredUntil, mediaUntil)) return null
         return if (now - changedAt >= stallMs) PlaybackRecovery.Failure.STALL else null
     }
 }

@@ -8,7 +8,6 @@ import app.filmmerkezi.tv.pluginapi.*
 import dalvik.system.DexClassLoader
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.sync.withLock
 import org.json.*
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -20,8 +19,7 @@ class PluginWorkerService:Service() {
     private val jobs=ConcurrentHashMap<Long,Job>()
     private val entries=object:LinkedHashMap<String,Plugin>(4,0.75f,true){override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Plugin>?)=size>2}
     private val loaders=object:LinkedHashMap<String,ClassLoader>(4,0.75f,true){override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,ClassLoader>?)=size>2}
-    private val gate=kotlinx.coroutines.sync.Semaphore(2)
-    private val identityLocks=ConcurrentHashMap<String,kotlinx.coroutines.sync.Mutex>()
+    private val calls=PluginCallQueue()
     private lateinit var store:DistributionStore
     private lateinit var network:ProviderNetwork
     private val cookies=ConcurrentHashMap<String,MutableList<okhttp3.Cookie>>()
@@ -29,10 +27,16 @@ class PluginWorkerService:Service() {
     companion object {const val TOKEN="app.filmmerkezi.tv.plugins.v1";const val CALL=1;const val CANCEL=2;const val PID=3;const val TRIM=4}
     override fun onCreate(){
         super.onCreate()
+        val started=SystemClock.elapsedRealtime()
+        fun ready(stage:String){if(app.filmmerkezi.tv.BuildConfig.DEBUG)android.util.Log.d("FilmPluginStart","service $stage ${SystemClock.elapsedRealtime()-started}ms")}
+        ready("begin")
         // AndroidX Startup providers run in the main process. The worker also needs
         // its own application context before OkHttp parses Domain= cookies/PSL data.
         okhttp3.OkHttp.initialize(applicationContext)
-        store=DistributionStore(this);network=ProviderNetwork(this);installSites(store.snapshot())
+        ready("okhttp")
+        store=DistributionStore(this);ready("store")
+        network=ProviderNetwork(this);UserIptvNetwork.configure(this);ready("network")
+        installSites(store.snapshot());ready("sites")
     }
     private fun installSites(state:JSONObject){val packages=state.getJSONObject("packages");val modules=packages.keys().asSequence().associateWith{UpdateProtocol.module(packages.getJSONObject(it).getString("manifest").toByteArray())};PackageSets.registerSites(state,modules);state.optJSONArray("knownSites")?.let{a->Sites.remember((0 until a.length()).map{PluginWire.site(a.getJSONObject(it))})}}
     private val binder=object:Binder(){
@@ -49,8 +53,8 @@ class PluginWorkerService:Service() {
                     val task=scope.launch(start=CoroutineStart.LAZY){
                         try{
                             val raw=ParcelFileDescriptor.AutoCloseInputStream(input).use{readBounded(it,4*1024*1024)}
-                            val payload=JSONObject(raw.toString(Charsets.UTF_8));val lock=identityLocks.getOrPut(identity){kotlinx.coroutines.sync.Mutex()}
-                            val result=gate.withPermit{lock.withLock{withContext(Dispatchers.IO){invoke(identity,operation,payload,currentCoroutineContext()[Job])}}}
+                            val payload=JSONObject(raw.toString(Charsets.UTF_8))
+                            val result=calls.call(identity){withContext(Dispatchers.IO){invoke(identity,operation,payload,currentCoroutineContext()[Job])}}
                             write(output[1],JSONObject().put("ok",true).put("result",JSONObject(result)))
                         }catch(e:Throwable){write(output[1],JSONObject().put("ok",false).put("message",e.message?:"Eklenti hatası").put("kind",(e as? DataFailure)?.kind?.name?:(e as? PluginException)?.kind?:"PARSE").put("stage",(e as? DataFailure)?.stage?:(e as? PluginException)?.stage?:"plugin").put("httpCode",(e as? DataFailure)?.httpCode?:(e as? PluginException)?.httpCode?.takeIf{it>0}?:JSONObject.NULL))}
                         finally{jobs.remove(id);input.close();output[1].close()}
@@ -62,6 +66,9 @@ class PluginWorkerService:Service() {
     private fun write(fd:ParcelFileDescriptor,value:JSONObject){try{val bytes=value.toString().toByteArray();require(bytes.size<=4*1024*1024){"Eklenti yanıt sınırı"};ParcelFileDescriptor.AutoCloseOutputStream(fd).use{it.write(bytes)}}catch(_:Exception){}}
     private fun readBounded(input:java.io.InputStream,limit:Int):ByteArray{val out=java.io.ByteArrayOutputStream();val buf=ByteArray(16384);while(true){val n=input.read(buf);if(n<0)break;require(out.size()+n<=limit);out.write(buf,0,n)};return out.toByteArray()}
     private fun invoke(identity:String,operation:String,payload:JSONObject,callJob:Job?):String {
+        val started=SystemClock.elapsedRealtime()
+        fun progress(stage:String){if(app.filmmerkezi.tv.BuildConfig.DEBUG)android.util.Log.d("FilmPluginStart","${identity.substringAfterLast('/')} $operation $stage ${SystemClock.elapsedRealtime()-started}ms")}
+        progress("begin")
         val state=store.diskSnapshot();val record=state.getJSONObject("packages").optJSONObject(identity)?:error("Eklenti kurulu değil")
         val repo=state.getJSONObject("repositories").getJSONObject(record.getString("repo"));require(record.optBoolean("enabled",true))
         val raw=record.getString("manifest").toByteArray(Charsets.UTF_8);UpdateProtocol.verify(raw,record.getString("signature"),repo.getString("publicKey"));val m=UpdateProtocol.module(raw)
@@ -71,8 +78,8 @@ class PluginWorkerService:Service() {
         require(m.type!="iptv"){"IPTV paketi kod çalıştıramaz"}
         val liveOperation = operation in setOf("liveCatalog", "liveResolve")
         require(if (liveOperation) m.standalone && m.type == "site" && m.site?.optBoolean("liveCatalog") == true
-            else operation=="describe"||operation=="resolve"&&m.unified||if(m.type=="site")operation in setOf("search","browse","detail","episodes","options","filtered","parseList","collections","trim")else operation=="resolve")
-        if (liveOperation) payload.put("site", m.site)
+            else operation=="describe"||operation=="resolve"&&m.unified||operation in setOf("iptvResolve","sessionStatus","sessionClose")&&m.standalone&&m.type=="site"||if(m.type=="site")operation in setOf("search","browse","detail","episodes","options","filtered","parseList","collections","trim")else operation=="resolve")
+        if (liveOperation || operation in setOf("iptvResolve","sessionStatus","sessionClose")) payload.put("site", m.site)
         payload.optJSONObject("site")?.let{v->Sites.updateMetadata(PluginWire.site(v))}
         val file=File(store.directory,"objects/${m.hash}.jar");require(file.exists()&&file.length()==m.size.toLong())
         val callerSite=payload.getJSONObject("site")
@@ -83,12 +90,14 @@ class PluginWorkerService:Service() {
         val sessionCookies=cookies.getOrPut(cookieScope){mutableListOf()}
         val entryKey=identity+"@"+m.version+":"+m.hash
         val plugin=synchronized(entries){entries[entryKey]?:run{
+            progress("class-load")
             require(UpdateProtocol.sha(file.readBytes())==m.hash){"Kurulu eklenti bozulmuş"};require(file.setReadOnly())
             val loaderKey=(if(m.standalone)"v3:" else "legacy:")+m.hash
             val parent=if(m.standalone)PluginApiParent() else classLoader
             val loader=loaders[loaderKey]?:DexClassLoader(file.path,codeCacheDir.path,null,parent).also{loaders[loaderKey]=it}
             (loader.loadClass(m.entry).also{require(it.classLoader===loader){"Eklenti sinifi APK tarafindan golgeleniyor"}}.getDeclaredConstructor().newInstance()as Plugin).also{entries[entryKey]=it}
         }}
+        progress("entry-ready")
         val host=object:PluginHost {
             private val scopedNetwork=ProviderNetwork(this@PluginWorkerService,{u->allowed(u.toString())},network.client.connectionPool,sessionCookies,"plugin")
             fun close(){scopedNetwork.client.dispatcher.executorService.shutdown()}
@@ -132,15 +141,15 @@ class PluginWorkerService:Service() {
                 val d=m.dependencies.single{it.id==dependencyId};val target=d.publisher+"/"+d.id
                 val arguments=JSONObject(payload)
                 if(m.standalone){require(operation=="resolve"&&d.publisher==repo.getString("fingerprint"));arguments.put("site",callerSite)}
-                return runBlocking(callJob?:kotlin.coroutines.EmptyCoroutineContext){identityLocks.getOrPut(target){kotlinx.coroutines.sync.Mutex()}.withLock{invoke(target,operation,arguments,callJob)}}
+                return runBlocking(callJob?:kotlin.coroutines.EmptyCoroutineContext){calls.dependency(target){invoke(target,operation,arguments,callJob)}}
             }
             override fun storage(operation:String,key:String,value:String):String {
                 require(key.length in 1..100&&value.length<=16384);val prefs=getSharedPreferences("plugin-"+UpdateProtocol.sha(identity.toByteArray()),0)
                 return when(operation){"get"->prefs.getString(key,"").orEmpty();"put"->{val all=prefs.all;require((all.keys+key).size<=128&&all.filterKeys{it!=key}.values.sumOf{(it as? String).orEmpty().length}+value.length<=262144){"Eklenti depolama siniri"};require(prefs.edit().putString(key,value).commit());""};"remove"->{require(prefs.edit().remove(key).commit());""};else->error("Depolama işlemi geçersiz")}
             }
         }
-        return try{val value=plugin.call(operation,payload.toString(),host)
-            if(operation!="resolve")value else JSONObject(value).put("sessionCookies",synchronized(sessionCookies){JSONArray(sessionCookies.map{c->JSONObject().put("name",c.name).put("value",c.value).put("domain",c.domain).put("path",c.path).put("expiresAt",c.expiresAt).put("secure",c.secure).put("httpOnly",c.httpOnly).put("hostOnly",c.hostOnly)})}).toString()
+        return try{progress("call");val value=plugin.call(operation,payload.toString(),host);progress("complete")
+            if(operation!="resolve"&&operation!="iptvResolve")value else JSONObject(value).put("sessionCookies",synchronized(sessionCookies){JSONArray(sessionCookies.map{c->JSONObject().put("name",c.name).put("value",c.value).put("domain",c.domain).put("path",c.path).put("expiresAt",c.expiresAt).put("secure",c.secure).put("httpOnly",c.httpOnly).put("hostOnly",c.hostOnly)})}).toString()
         }finally{host.close()}
     }
     override fun onBind(intent:Intent)=binder

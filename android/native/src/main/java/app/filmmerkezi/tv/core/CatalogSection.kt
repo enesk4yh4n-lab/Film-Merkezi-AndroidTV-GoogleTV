@@ -43,9 +43,11 @@ enum class CatalogSection {
                     val entry=entries.getJSONObject(index)
                     require(entry.keys().asSequence().all{it in setOf("path","kinds","pageParameter")}){"Bilinmeyen kategori alanı"}
                     val path=entry.getString("path")
-                    require(path.length<=180&&path.matches(Regex("/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+/?"))){"Kategori yolu geçersiz"}
+                    val declared=("https://section.invalid"+path).toHttpUrl()
+                    require(path.substringBefore('?').matches(Regex("/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+/?"))&&!path.startsWith("//")&&declared.host=="section.invalid"&&declared.fragment==null&&path.length<=180&&declared.encodedPath.matches(Regex("/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+/?"))&&declared.querySize<=4&&declared.queryParameterNames.all{it.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,31}"))&&declared.queryParameterValues(it).size==1}){"Kategori yolu geçersiz"}
                     val parameter=if(entry.has("pageParameter"))entry.getString("pageParameter")else "sayfa"
                     require(parameter.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,31}"))){"Kategori sayfa parametresi geçersiz"}
+                    require(declared.queryParameterNames.none{it in setOf(parameter,"page","sayfa")}){"Kategori sabit sorgusu sayfalama parametresi içeremez"}
                     val kinds=if(entry.has("kinds"))entry.getJSONArray("kinds").let{values->
                         require(values.length() in 1..2)
                         (0 until values.length()).map{ContentKind.valueOf(values.getString(it))}.toSet().also{set->
@@ -65,12 +67,14 @@ internal data class SectionRoute(val path:String,val kinds:Set<ContentKind>,val 
 
 internal fun sectionPageNumber(site:SiteSpec,route:SectionRoute,url:String):Int? {
     val u=site.catalogUrl(url)?.toHttpUrl()?:return null
+    val root=site.catalogUrl(route.path)?.toHttpUrl()?:return null
     val path=u.encodedPath.trimEnd('/')
-    val category=route.path.trimEnd('/')
-    if(path==category){
-        if(u.querySize==0)return 1
-        return u.queryParameter(route.pageParameter)?.toIntOrNull()?.takeIf{u.querySize==1&&it in 1..100000}
-    }
+    val category=root.encodedPath.trimEnd('/')
+    if(root.queryParameterNames.any{u.queryParameterValues(it)!=root.queryParameterValues(it)})return null
+    if((u.queryParameterNames-root.queryParameterNames-setOf(route.pageParameter)).isNotEmpty())return null
+    if(u.queryParameterValues(route.pageParameter).size>1)return null
+    if(path==category)return if(route.pageParameter !in u.queryParameterNames)1 else
+        u.queryParameter(route.pageParameter)?.toIntOrNull()?.takeIf{it in 1..100000}
     val prefix="$category/page/"
-    return path.takeIf{u.querySize==0&&it.startsWith(prefix)}?.removePrefix(prefix)?.toIntOrNull()?.takeIf{it in 2..100000}
+    return path.takeIf{route.pageParameter !in u.queryParameterNames&&it.startsWith(prefix)}?.removePrefix(prefix)?.toIntOrNull()?.takeIf{it in 2..100000}
 }

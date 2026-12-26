@@ -76,6 +76,7 @@ class ClassicUiTest {
         waitFor{UiPreferences(ins.targetContext).step==3}
         for(key in listOf(KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_DPAD_CENTER))ins.sendKeyDownUpSync(key)
         waitFor{activity.findViewById<View>(R.id.classic_setup_start)!=null}
+        main{assertTrue(texts(activity.window.decorView).contains(activity.getString(R.string.setup_skip_repository_help)))}
         click(R.id.classic_setup_start);waitFor{activity.findViewById<View>(R.id.tv_query)!=null}
         main{val all=texts(activity.window.decorView);assertTrue(all.contains("Film Merkezi"));assertTrue(all.contains("SİNEMA EVİNİZDE"))
             val version=ins.targetContext.packageManager.getPackageInfo(ins.targetContext.packageName,0).versionName
@@ -87,16 +88,26 @@ class ClassicUiTest {
         main{assertTrue(texts(activity.window.decorView).contains("BUGÜNÜN VİTRİNİ"));assertNotNull(activity.findViewById<View>(R.id.tv_site_picker))}
         capture("fixture-home")
         for(key in listOf(20,20,20,20,19,19,22,19)){ins.sendKeyDownUpSync(key);main{assertNotNull(activity.currentFocus);assertTrue(activity.currentFocus!!.isShown)}}
-        click(R.id.tv_nav_discover);waitFor{activity.findViewById<View>(R.id.classic_filter)!=null}
+        main{assertNull(activity.findViewById<View>(R.id.tv_nav_drama_short))}
+        click(R.id.tv_nav_discover);waitFor{texts(activity.window.decorView).contains("Koleksiyonlar")}
+        main{assertNull(activity.findViewById<View>(R.id.classic_filter));assertNull(activity.findViewById<View>(R.id.classic_sort))}
+        tile(fake.collection.identity);waitFor{activity.window.decorView.findViewWithTag<View>("collection:0")!=null}
+        tile("collection:0");waitFor{activity.findViewById<View>(R.id.tv_play_action)!=null}
+        main{assertTrue(texts(activity.window.decorView).contains(activity.getString(R.string.fm_next_member)))}
+        click(R.id.tv_nav_movies);waitFor{activity.findViewById<View>(R.id.classic_filter)!=null}
+        main{assertEquals(activity.getString(R.string.classic_sort,activity.getString(R.string.classic_recent_order)),
+            (activity.findViewById<View>(R.id.classic_sort) as TextView).text.toString())}
         click(R.id.classic_filter);main{assertTrue(activity.siteDialogForTest()?.isShowing==true);activity.siteDialogForTest()?.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.performClick()};ins.waitForIdleSync()
         click(R.id.classic_sort);main{val d=checkNotNull(activity.siteDialogForTest());d.choose(ClassicSort.TITLE.ordinal)};ins.waitForIdleSync()
-        capture("fixture-discover")
+        capture("fixture-movies")
         tile(fake.movie.identity);waitFor{activity.findViewById<View>(R.id.tv_play_action)!=null}
         main{val all=texts(activity.window.decorView);assertTrue(all.contains("▶ İzle"));assertTrue(all.contains("Siteler (2)"));assertTrue(all.contains("Devamını oku"))}
         capture("fixture-movie")
         click(R.id.tv_list_action);waitFor{fake.saved.any{it.listed}}
         click(R.id.tv_nav_library);waitFor{activity.window.decorView.findViewWithTag<View>(fake.movie.identity)!=null}
         click(R.id.tv_nav_history);main{assertTrue(texts(activity.window.decorView).contains("Geçmiş"))}
+        click(R.id.tv_nav_series);waitFor{activity.window.decorView.findViewWithTag<View>("catalog:drama-short")!=null}
+        tile("catalog:drama-short");waitFor{texts(activity.window.decorView).contains(activity.getString(R.string.catalog_drama_short))}
         click(R.id.tv_nav_series);tile(fake.series.identity);waitFor{activity.supportFragmentManager.findFragmentById(R.id.tv_content)is ClassicEpisodeGridFragment}
         waitFor{texts(activity.window.decorView).contains("0/8 bölüm izlendi")}
         capture("fixture-series")
@@ -105,7 +116,7 @@ class ClassicUiTest {
         click(R.id.tv_site_picker);main{assertEquals(Sites.all.size+1,activity.classicOverlayForTest()!!.rowKeys().size);activity.classicOverlayForTest()?.close()}
     }
     @Test fun formsHistoryOptionsAndExitUseClassicWindows(){
-        start();click(R.id.tv_nav_discover);click(R.id.classic_filter)
+        start();click(R.id.tv_nav_movies);click(R.id.classic_filter)
         fun fields(v:View):List<ClassicChoice> = buildList{if(v is ClassicChoice)add(v);if(v is ViewGroup)for(i in 0 until v.childCount)addAll(fields(v.getChildAt(i)))}
         val form=checkNotNull(activity.siteDialogForTest())
         main{assertNotNull(form.window!!.decorView.findViewWithTag<View>("classic-dialog"))}
@@ -119,7 +130,8 @@ class ClassicUiTest {
         }
         main{form.dismiss()};click(R.id.classic_search_recent);waitFor{activity.siteDialogForTest()?.choiceCount==1}
         main{assertNotNull(activity.siteDialogForTest()!!.window!!.decorView.findViewWithTag<View>("classic-dialog"));activity.siteDialogForTest()!!.dismiss()}
-        click(R.id.tv_nav_about);main{assertEquals(4,activity.siteDialogForTest()!!.choiceCount);activity.siteDialogForTest()!!.dismiss()}
+        click(R.id.tv_nav_about);waitFor{activity.window.decorView.findViewWithTag<View>("settings:back")!=null}
+        tile("settings:back")
         click(R.id.tv_nav_home);main{activity.onBackPressed()};ins.waitForIdleSync()
         main{assertNotNull(activity.siteDialogForTest()!!.window!!.decorView.findViewWithTag<View>("classic-dialog"));activity.siteDialogForTest()!!.dismiss()}
     }
@@ -134,6 +146,8 @@ class ClassicUiTest {
     private class Fake:TvData {
         private val card=Card(ContentRef("filmcibaba","https://filmizle.ink/classic-film/"),"Charlie Harper",year=2026,imdb=6.6,language="Dublaj & Altyazılı")
         val movie=UnifiedItem(ContentIdentity.key(card),card,listOf(card,card.copy(ref=ContentRef("lovefilmizle","https://lovefilmizle.net/classic-film/"))))
+        val collection=UnifiedItem(ContentIdentity.key(Card(ContentRef("filmmerkezi","https://filmmerkezi.app/koleksiyonlar/charlie-harper/",ContentKind.COLLECTION),"Charlie Harper Koleksiyonu")),
+            Card(ContentRef("filmmerkezi","https://filmmerkezi.app/koleksiyonlar/charlie-harper/",ContentKind.COLLECTION),"Charlie Harper Koleksiyonu"),emptyList())
         private val show=Card(ContentRef("dizibox","https://www.dizibox.live/diziler/visionquest/",ContentKind.SERIES),"VisionQuest",year=2026,imdb=7.8)
         val series=UnifiedItem(ContentIdentity.key(show),show,listOf(show))
         val saved=mutableListOf<LibraryRecord>()
@@ -141,11 +155,14 @@ class ClassicUiTest {
             return Episode(c,show.ref,number)}
         override fun browse(kind:ContentKind,cursors:Map<String,PageCursor>)=flowOf(UnifiedPage(listOf(if(kind==ContentKind.SERIES)series else movie),emptyMap(),emptyList(),mapOf("filmcibaba" to 1),1,1))
         override fun search(query:String,cursors:Map<String,PageCursor>)=browse(ContentKind.MOVIE,cursors)
-        override suspend fun detail(card:Card)=Detail(card,"Klasik detay özeti. ".repeat(50),genres=listOf("Aksiyon","Dram"),cast=listOf("Oyuncu 1","Oyuncu 2"),episodes=if(card.ref.kind==ContentKind.SERIES)(1..8).map(::episode)else emptyList())
+        override suspend fun detail(card:Card)=Detail(card,"Klasik detay özeti. ".repeat(50),genres=listOf("Aksiyon","Dram"),cast=listOf("Oyuncu 1","Oyuncu 2"),episodes=if(card.ref.kind==ContentKind.SERIES)(1..8).map(::episode)else emptyList(),
+            collectionItems=if(card.ref.kind==ContentKind.COLLECTION)listOf(CollectionEntry(1,movie.card.title,movie.card.year!!),CollectionEntry(2,"Charlie Harper 2",2026))else emptyList())
         override suspend fun episodes(card:Card)=(1..8).map(::episode)
         override suspend fun work(card:Card)=if(card.ref.kind==ContentKind.SERIES)series else movie
         override suspend fun resolve(option:SourceOption):ResolvedSource=error("No media in UI-only tests")
         override suspend fun records()=saved.toList()
+        override suspend fun collections()=listOf(collection.card)
+        override suspend fun collectionMatches(entry:CollectionEntry,search:Boolean)=if(entry.candidate(movie.card))listOf(movie)else emptyList()
         override suspend fun update(card:Card,listed:Boolean?,position:Long?,duration:Long?){saved.removeAll{it.identity==ContentIdentity.key(card)};saved.add(LibraryRecord(ContentIdentity.key(card),card,listed?:false,position?:0,duration?:0,0))}
         override suspend fun remember(query:String){}
         override suspend fun searches()=listOf("Charlie")

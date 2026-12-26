@@ -3,6 +3,7 @@ package app.filmmerkezi.tv.updates
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
@@ -13,6 +14,91 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class UserIptvStoreDeviceTest {
+    @Test fun xtreamSyncCanPauseResumeAndHonoursThreeDayExpiry(): Unit = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val disk = File(context.cacheDir, "iptv-sync-" + UUID.randomUUID())
+        var clock = System.currentTimeMillis()
+        val calls = mutableListOf<String>()
+        val secondCategoryStarted = CompletableDeferred<Unit>()
+        val releaseSecondCategory = CompletableDeferred<Unit>()
+        val store = UserIptv(context, disk, now = { clock }) { _, _, categoryId ->
+            synchronized(calls) { calls.add(categoryId) }
+            if (categoryId == "2") {
+                secondCategoryStarted.complete(Unit)
+                releaseSecondCategory.await()
+            }
+            listOf(XtreamChannelCache.Entry(categoryId, "Kanal $categoryId", "", ""))
+        }
+        try {
+            val list = store.newList("Sync QA").copy(
+                address = "https://xtream-sync.invalid",
+                xtream = XtreamAccount("sync-user", "sync-secret")
+            )
+            store.saveIndexed(list, listOf(XtreamIptv.Category("1", "A kategori"), XtreamIptv.Category("2", "B kategori")))
+
+            store.startXtreamSync(list.id)
+            withTimeout(5_000) { secondCategoryStarted.await() }
+            store.pauseXtreamSync(list.id)
+            val paused = store.xtreamSyncProgress.value.getValue(list.id)
+            assertFalse(paused.running)
+            assertTrue(paused.paused)
+            assertEquals(1, paused.completedCategories)
+            assertEquals(2, paused.totalCategories)
+            assertEquals(listOf("1", "2"), synchronized(calls) { calls.toList() })
+
+            releaseSecondCategory.complete(Unit)
+            store.startXtreamSync(list.id)
+            withTimeout(5_000) {
+                store.xtreamSyncProgress.first { progress ->
+                    progress[list.id]?.let { !it.running && !it.paused && it.completedCategories == 1 } == true
+                }
+            }
+            assertEquals(listOf("1", "2", "2"), synchronized(calls) { calls.toList() })
+
+            clock += 3L * 24 * 60 * 60 * 1000 - 1
+            store.startXtreamSync(list.id)
+            assertEquals(3, synchronized(calls) { calls.size })
+
+            clock += 1
+            store.startXtreamSync(list.id)
+            withTimeout(5_000) {
+                store.xtreamSyncProgress.first { progress ->
+                    progress[list.id]?.let { !it.running && !it.paused && it.completedCategories == 2 } == true
+                }
+            }
+            assertEquals(listOf("1", "2", "2", "1", "2"), synchronized(calls) { calls.toList() })
+        } finally {
+            store.pauseXtreamSync(store.state.value.lists.firstOrNull()?.id.orEmpty())
+            context.deleteDatabase(disk.nameWithoutExtension + "-channels.db")
+            disk.delete()
+        }
+    }
+
+    @Test fun importedFileSurvivesReopenAndFailedReplacement(): Unit = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val disk = File(context.cacheDir, "iptv-import-" + UUID.randomUUID())
+        val store = UserIptv(context, disk)
+        try {
+            val draft = store.newList("My file")
+            val playlist = "#EXTM3U\n#EXTINF:-1,Example\nhttps://example.org/live.m3u8\n"
+            store.importFile(draft, playlist)
+            val saved = store.state.value.lists.single()
+            val channel = UserIptvParser.playlist(saved.playlist, saved.id, saved.name).channels.single()
+            store.toggle(channel.id, hidden = false)
+            val reopened = UserIptv(context, disk)
+            reopened.load()
+            reopened.refreshList(saved.id)
+            val before = reopened.state.value
+            assertTrue(channel.id in before.favourites)
+            assertNotNull(runCatching { reopened.importFile(saved, "#EXTM3U\n#EXT-X-ENDLIST") }.exceptionOrNull())
+            assertEquals(before, reopened.state.value)
+            reopened.importFile(saved, playlist.replace("/live.m3u8", "/updated.m3u8"))
+            assertEquals(saved.id, reopened.state.value.lists.single().id)
+            assertTrue(channel.id in reopened.state.value.favourites)
+            assertTrue(reopened.state.value.lists.single().playlist.contains("/updated.m3u8"))
+        } finally { disk.delete() }
+    }
+
     @Test fun largeXtreamCatalogueUsesPagedRowsAndSurvivesRestart() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "iptv-cache-qa-" + UUID.randomUUID()
@@ -127,6 +213,25 @@ class UserIptvStoreDeviceTest {
         } finally { disk.delete() }
     }
 
+    @Test fun authorizedXtreamAccountLoadsCategoriesWithoutPlayback(): Unit = runBlocking {
+        val secret = InstrumentationRegistry.getArguments().getString("xtreamFixture")
+        org.junit.Assume.assumeNotNull(secret)
+        val fixture = org.json.JSONObject(
+            android.util.Base64.decode(secret, android.util.Base64.DEFAULT).toString(Charsets.UTF_8))
+        val server = requireNotNull(XtreamIptv.server(fixture.getString("server")))
+        require(server.isHttps) { "Provider QA requires HTTPS" }
+        val account = XtreamAccount(fixture.getString("username"), fixture.getString("password"))
+
+        val session = XtreamIptv.login(server, account)
+        assertTrue("Xtream account returned no categories", session.categories.isNotEmpty())
+        val category = session.categories.firstOrNull { it.name.contains("ulusal", ignoreCase = true) }
+            ?: session.categories.first()
+        val channels = XtreamIptv.readCategory(server, account, category.id)
+
+        println("Xtream provider check: authentication=accepted, categories=${session.categories.size}, " +
+            "sampledCategoryLoaded=true, channels=${channels.size}, playback=not-tested")
+    }
+
     @Test fun githubFindsTurkeyAndChannelNames() = runBlocking {
         val search = GitHubIptvSearch()
         val general = search.discover("")
@@ -201,9 +306,14 @@ class UserIptvStoreDeviceTest {
             store.toggle(key, true)
             assertTrue(store.refresh(false))
             assertEquals(1, playlistRequests)
-            clock += 3 * 60 * 60 * 1000
+            clock += 3 * 24 * 60 * 60 * 1000 - 1
             body = fixture("two")
             assertTrue(store.refresh(false))
+            assertEquals(1, playlistRequests)
+            clock += 1
+            body = fixture("two")
+            assertTrue(store.refresh(false))
+            assertEquals(2, playlistRequests)
             assertEquals(key, UserIptvParser.playlist(store.state.value.lists.single().playlist, first.id, first.name).channels.single().id)
             assertTrue(key in store.state.value.favourites)
             assertTrue(key in store.state.value.hidden)

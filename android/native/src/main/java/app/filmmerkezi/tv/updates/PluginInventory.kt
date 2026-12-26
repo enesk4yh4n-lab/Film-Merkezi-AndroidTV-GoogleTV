@@ -53,7 +53,7 @@ class PluginInventory(state:JSONObject,private val indices:Map<String,UpdateProt
                 else->PluginState.ACTIVE
             }
             PluginGroup(current.key,a,p,status,deps,missing,latest)
-        }.sortedWith(compareBy<PluginGroup>{Regex("^p(\\d{3})$").matchEntire(it.current.module.id)?.groupValues?.get(1)?.toIntOrNull()?:Int.MAX_VALUE}.thenBy{it.current.module.id}.thenBy{it.current.module.name})
+        }.sortedWith(compareBy<PluginGroup>{Regex("^[pc](\\d{3})$").matchEntire(it.current.module.id)?.groupValues?.get(1)?.toIntOrNull()?:Int.MAX_VALUE}.thenBy{it.current.module.id}.thenBy{it.current.module.name})
         val used=effective.values.flatMap{it.module.dependencies}.map{it.publisher+"/"+it.id}.toSet()
         unusedResolvers=effective.values.filter{it.module.type=="resolver"&&it.key !in used}.sortedBy{it.module.id}
     }

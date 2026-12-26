@@ -38,6 +38,11 @@ interface TvData {
     suspend fun tracking(card:Card):SeriesTracking=SeriesTracking(card)
     suspend fun followed():List<SeriesTracking> = emptyList()
     suspend fun follow(card:Card,episodes:List<Episode>,enabled:Boolean){}
+    suspend fun restoreFollowing(previous:SeriesTracking){}
+    suspend fun libraryVisibility():LibraryVisibility = LibraryVisibility()
+    suspend fun hideLibrary(view:LibraryView,cards:List<Card>,latestPlayback:Long):LibraryRemoval =
+        throw UnsupportedOperationException("Library editing unavailable")
+    suspend fun undoLibrary(removal:LibraryRemoval){}
     suspend fun markEpisodes(card:Card,numbers:List<EpisodeNumber>,watched:Boolean){}
     suspend fun clearNew(card:Card){}
     suspend fun refreshFollowing(force:Boolean=false):List<SeriesTracking> = followed()
@@ -69,6 +74,11 @@ interface TvData {
 }
 
 internal class TvServices private constructor(context:Context):TvData {
+    private val visibility=LibraryVisibilityStore(context)
+    override suspend fun libraryVisibility()=visibility.snapshot()
+    override suspend fun hideLibrary(view:LibraryView,cards:List<Card>,latestPlayback:Long)=visibility.hide(view,cards,latestPlayback)
+    override suspend fun undoLibrary(removal:LibraryRemoval)=visibility.undo(removal)
+    override suspend fun restoreFollowing(previous:SeriesTracking)=seriesTracking.restoreFollowing(previous)
     val settings=app.filmmerkezi.tv.settings.SettingsRepository.get(context)
     val network=ProviderNetwork(context)
     private val works=WorkStore(context)
@@ -198,7 +208,13 @@ internal class TvServices private constructor(context:Context):TvData {
         val groups=works.refresh(rows.map{it.card});val blockedIds=if(settings.value.hideAdult)groups.filter(AdultContent::blocked).map{it.identity}.toSet()else emptySet();val map=groups.flatMap{g->g.alternatives.map{SeriesIdentity.sourceKey(it) to it}}.toMap()
         return rows.map{r->val c=map[SeriesIdentity.sourceKey(r.card)]?:r.card;r.copy(identity=ContentIdentity.key(c),card=c.copy(ref=c.ref.copy(kind=ContentIdentity.facts(c).kind)))}.groupBy{it.identity}.values.map{g->val recent=g.maxBy{it.updatedAt};val playback=g.maxBy{it.playbackUpdatedAt};val listing=g.maxBy{it.listedUpdatedAt};recent.copy(listed=listing.listed,positionMs=playback.positionMs,durationMs=playback.durationMs,playbackUpdatedAt=playback.playbackUpdatedAt,listedUpdatedAt=listing.listedUpdatedAt)}.filter{it.identity !in blockedIds}
     }
-    override suspend fun recordsPage(listedOnly:Boolean,offset:Int,limit:Int):List<LibraryRecord>{playbackLedger.recover();return canonicalRecords(library.records(listedOnly,limit,offset,historyOnly=!listedOnly))}
+    override suspend fun recordsPage(listedOnly:Boolean,offset:Int,limit:Int):List<LibraryRecord>{
+        playbackLedger.recover()
+        if(listedOnly)return canonicalRecords(library.records(true,limit,offset))
+        val visible=visibility.snapshot()
+        return canonicalRecords(library.records(false,2000,0,historyOnly=true))
+            .filter{visible.visible(it,LibraryView.HISTORY)}.drop(offset).take(limit)
+    }
     override suspend fun update(card:Card,listed:Boolean?,position:Long?,duration:Long?){
         val c=works.item(card).card;library.update(c,listed,position,duration)
         if(c.ref.kind==ContentKind.EPISODE&&c.seriesRef!=null&&c.episodeNumber!=null&&duration!=null&&duration>0&&position!=null&&position>=duration*95/100){
@@ -223,7 +239,7 @@ enum class TvScreen { HOME,MOVIES,SERIES,DISCOVER,SEARCH,LIBRARY,HISTORY,DETAIL,
 }
 data class TvNav(val screen:TvScreen=TvScreen.HOME,val item:UnifiedItem?=null,val query:String="",val season:Int=-1,val episodePage:Int=0,val history:Boolean=false,val libraryPage:Int=0,val searchType:SearchType=SearchType.ALL,val searchPage:Int=0)
 data class TvTile(val key:String,val label:String,val item:UnifiedItem?=null,val action:String="",val positionMs:Long=0,val durationMs:Long=0)
-data class TvSection(val id:Long,val title:String,val tiles:List<TvTile>)
+data class TvSection(val id:Long,val title:String,val tiles:List<TvTile>,val actions:List<TvTile> = emptyList())
 
 object TvPolicy {
     fun durationMinutes(value:String):Long? {

@@ -5,6 +5,8 @@ val defaultAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
 val qaAbi = providers.gradleProperty("qaAbi").orNull
 val qaVersionCode = providers.gradleProperty("qaVersionCode").orNull?.toInt()
 val iptvQa = providers.gradleProperty("qaIptv").orNull == "true"
+val releaseQa = providers.gradleProperty("qaReleaseProbe").orNull == "true"
+require(!releaseQa || iptvQa) { "qaReleaseProbe requires the isolated IPTV QA application" }
 require(!iptvQa || isolatedQa) { "qaIptv requires qaIsolated=true" }
 require(qaAbi == null || isolatedQa && qaAbi in defaultAbis) {
     "qaAbi requires qaIsolated=true and must name a supported ABI"
@@ -15,13 +17,13 @@ android {
     namespace = "app.filmmerkezi.tv"
     compileSdk = 37
     defaultConfig {
-        applicationId = if(iptvQa) "app.filmmerkezi.tv.qa.iptv" else if(isolatedQa) "app.filmmerkezi.tv.qa" else "app.filmmerkezi.tv"
+        applicationId = if(releaseQa) "app.filmmerkezi.tv.qa.iptv.release" else if(iptvQa) "app.filmmerkezi.tv.qa.iptv" else if(isolatedQa) "app.filmmerkezi.tv.qa" else "app.filmmerkezi.tv"
         minSdk = 23
         targetSdk = 36
-        versionCode = if(providers.gradleProperty("migrationBuild").orNull=="true")35 else qaVersionCode ?: 57
+        versionCode = if(providers.gradleProperty("migrationBuild").orNull=="true")35 else qaVersionCode ?: 58
         versionName = if(providers.gradleProperty("migrationBuild").orNull=="true") "0.11.5" else providers.gradleProperty("qaLabel").orNull?.let{
             require(it.matches(Regex("[a-z][a-z0-9-]{0,39}"))){"Invalid local QA label"};"local-$it"
-        }?:"1.0.0"
+        }?:"1.0.1"
         buildConfigField("boolean","MIGRATION",(providers.gradleProperty("migrationBuild").orNull=="true").toString())
         ndk { abiFilters += if(qaAbi == null) defaultAbis else listOf(qaAbi) }
         testInstrumentationRunner = if(providers.gradleProperty("distributionProbe").orNull=="true") "app.filmmerkezi.tv.updates.DistributionProbeRunner" else if(providers.gradleProperty("frameworkProbe").orNull=="true") "app.filmmerkezi.tv.probe.PreservationProbe" else "androidx.test.runner.AndroidJUnitRunner"
@@ -81,6 +83,7 @@ configurations.matching { it.name.contains("UnitTest") && it.name.endsWith("Clas
     }
 }
 dependencies {
+    implementation("com.google.zxing:core:3.4.1")
     implementation(project(":pluginApi"))
     if(findProject(":addonRuntime")!=null){
         testImplementation(project(":addonRuntime"))

@@ -11,7 +11,7 @@ import kotlinx.coroutines.sync.withLock
 
 enum class SourceScanProfile { SELECTED, BACKUP, MENU }
 
-internal val homeRowOrder=listOf("continue","following","movies","series","animation","drama-short","library")
+internal val homeRowOrder=listOf("continue","following","movies","series","animation","collections","drama-short","library")
 
 data class AppSettings(
     val startScreen:String="HOME",val largeText:Boolean=false,val exitConfirmation:Boolean=true,
@@ -43,7 +43,17 @@ object SettingsCodec {
         fun i(k:String,d:Int)=values.i(k,legacy.i(k,d))
         fun s(k:String,d:String)=values.s(k,legacy.s(k,d))
         val sites=Sites.known.map{it.id};fun ids(k:String)=(values[k]as? Set<*>)?.filterIsInstance<String>()?.filter{it in sites}?.toSet().orEmpty()
-        fun order(k:String,all:List<String>)=(values.s(k,"").split('|').filter{it in all}.distinct()+all).distinct()
+        fun order(k:String,all:List<String>):List<String>{
+            val stored=values.s(k,"").split('|').filter{it in all}.distinct()
+            if(stored.isEmpty())return all
+            if(k!="rowOrder"||"collections" in stored)return (stored+all.filter{it !in stored}).distinct()
+            val merged=stored.toMutableList()
+            val at=merged.indexOf("animation").takeIf{it>=0}?.plus(1)
+                ?: merged.indexOf("drama-short").takeIf{it>=0}
+                ?: merged.size
+            merged.add(at,"collections")
+            return (merged+all.filter{it !in merged}).distinct()
+        }
         val rows=homeRowOrder
         val textMode=en(values.s("subtitlePolicy",if(legacy.b("textEnabled",true))"AUTO"else "OFF"),SubtitlePolicy.AUTO)
         return AppSettings(

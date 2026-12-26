@@ -11,6 +11,18 @@ import org.junit.Test
 import org.json.JSONObject
 
 class SectionCatalogTest {
+    @Test fun signedCategoryQueriesRemainFixedWhilePaging() {
+        val site=Sites.get("filmcibaba")
+        val declaration=JSONObject("""{"catalogSections":{"ANIMATION":[{"path":"/filmler?genre=Animasyon","pageParameter":"page"}]}}""")
+        val route=CatalogSection.fromManifest(declaration)!!.getValue(CatalogSection.ANIMATION).single()
+        assertEquals(1,sectionPageNumber(site,route,route.path))
+        assertEquals(2,sectionPageNumber(site,route,"/filmler?genre=Animasyon&page=2"))
+        assertNull(sectionPageNumber(site,route,"/filmler?page=2"))
+        assertNull(sectionPageNumber(site,route,"/filmler?genre=Dram&page=2"))
+        assertNull(sectionPageNumber(site,route,"/filmler?genre=Animasyon&page=2&page=3"))
+        assertNull(sectionPageNumber(site,route,"/filmler?genre=Animasyon&extra=1"))
+    }
+
     @Test fun acceptsOnlyTheSameCategoryAndSequentialPageShapes(){
         val site=Sites.get("filmcibaba")
         val root=CatalogSection.ANIMATION.routes(site.id).first()

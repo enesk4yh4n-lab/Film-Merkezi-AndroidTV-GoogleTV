@@ -39,11 +39,13 @@ function validateEmbeddedPlayback(site){
  }
  const value=site.embeddedPlayback;
  assert(origin(site.browserPlaybackOrigin,false),'Invalid embedded playback origin');
- assert(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).every(key=>['profile','mediaOrigins','mediaPathPrefix','playlistQuery'].includes(key)),'Invalid embedded playback policy');
- assert(value.profile==='jwplayer-hls-v1','Invalid embedded playback profile');
- const media=value.mediaOrigins;
- assert(Array.isArray(media)&&media.length>=1&&media.length<=8&&new Set(media).size===media.length&&media.every(x=>origin(x,true)),'Invalid embedded playback media origins');
+ assert(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).every(key=>['profile','mediaOrigins','mediaPathPrefix','playlistQuery','commonNetwork'].includes(key)),'Invalid embedded playback policy');
+ assert(['jwplayer-hls-v1','dailymotion-hls-v1'].includes(value.profile),'Invalid embedded playback profile');
+ if(value.commonNetwork===true){assert(!Object.hasOwn(value,'mediaOrigins'),'Common-network playback cannot declare package media origins');}
+ else {const media=value.mediaOrigins;assert(Array.isArray(media)&&media.length>=1&&media.length<=8&&new Set(media).size===media.length&&media.every(x=>origin(x,true)),'Invalid embedded playback media origins');}
+ if(value.profile==='dailymotion-hls-v1')assert(value.commonNetwork===true&&site.browserPlaybackOrigin==='https://geo.dailymotion.com'&&!Object.hasOwn(value,'playlistQuery'),'Invalid Dailymotion playback profile');
  assert(typeof value.mediaPathPrefix==='string'&&value.mediaPathPrefix.length<=128&&/^\/(?:[A-Za-z0-9_-]+\/)+$/.test(value.mediaPathPrefix)&&!/\s/.test(value.mediaPathPrefix),'Invalid embedded playback media path');
+ if(value.profile==='dailymotion-hls-v1')assert(value.mediaPathPrefix==='/cdn/manifest/video/','Invalid Dailymotion manifest path');
  if(Object.hasOwn(value,'playlistQuery'))assert(typeof value.playlistQuery==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(value.playlistQuery)&&!/\s/.test(value.playlistQuery),'Invalid embedded playback query');
 }
 function validateCatalogSections(sections){

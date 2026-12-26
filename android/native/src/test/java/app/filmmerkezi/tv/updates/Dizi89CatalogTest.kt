@@ -1,6 +1,8 @@
 package app.filmmerkezi.tv.updates
 
+import app.filmmerkezi.tv.SiteHttpPolicy
 import app.filmmerkezi.tv.core.*
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -16,7 +18,7 @@ class Dizi89CatalogTest {
     @Test fun searchAndCatalogKeepKindsSmallPostersMetadataAndPagination() {
         val html = """
             <main>
-              <a href="$base/film/son-yemek"><article class="media-card"><img src="$base/storage/media/movie-poster/small/a.jpg" alt="Son Yemek"><div class="font-display">Son Yemek</div><span><span class="material-symbols-outlined">star</span>9.0</span><span>2026</span></article></a>
+              <a href="$base/film/son-yemek"><article class="media-card"><img src="$base/storage/media/movie-poster/small/a.jpg" alt="Son Yemek"><div class="font-display">Son Yemek</div><span>IMDb 9.0</span><span>2026</span></article></a>
               <a href="$base/dizi/konusanlar"><article class="media-card"><img src="$base/storage/media/series-poster/small/b.jpg" alt="Konuşanlar"><div class="font-display">Konuşanlar</div><span>6.2</span><span>2020</span></article></a>
               <a rel="next" href="$base/filmler?page=2">Sonraki</a>
             </main>
@@ -26,7 +28,7 @@ class Dizi89CatalogTest {
         assertEquals("Son Yemek", result.cards[0].title)
         assertEquals("$base/storage/media/movie-poster/small/a.jpg", result.cards[0].poster)
         assertEquals(2026, result.cards[0].year)
-        assertNull(result.cards[0].imdb)
+        assertEquals(9.0, result.cards[0].imdb!!, 0.001)
         assertEquals("$base/filmler?page=2", result.next?.url)
     }
 
@@ -83,10 +85,11 @@ class Dizi89CatalogTest {
         assertEquals(listOf(2001, null), detail.collectionItems.map { it.knownYear })
     }
 
-    @Test fun uxPlayerOptionPreservesTheValidatedIframe() {
+    @Test fun uxPlayerHlsUrlIsResolvedFromTheValidatedPlayerPage() = runBlocking {
         val page = "$base/film/son-yemek"
+        val player = "https://dcdlc9f2bddfff97.xyz/player/uYYVabPmk4D65wAfx9HKuDY_"
         val html = """
-            <link rel="canonical" href="$page"><main><h1>Son Yemek</h1><iframe src="https://dcdlc9f2bddfff97.xyz/player/uYYVabPmk4D65wAfx9HKuDY_"></iframe></main>
+            <link rel="canonical" href="$page"><main><h1>Son Yemek</h1><iframe src="$player"></iframe></main>
             <script type="application/ld+json">{"@type":"Movie","name":"Son Yemek","url":"$page","datePublished":"2026-01-01","image":"$base/poster.jpg","genre":["Dram"]}</script>
         """.trimIndent()
         val detail = parser.detail(html, Card(ContentRef(site.id, page, ContentKind.MOVIE), "Son Yemek"))
@@ -94,11 +97,22 @@ class Dizi89CatalogTest {
         val option = detail.options.single()
         assertEquals(OptionState.AVAILABLE, option.state)
         assertEquals("uxplayer-hls", option.extractor)
-        assertEquals("https://dcdlc9f2bddfff97.xyz/player/uYYVabPmk4D65wAfx9HKuDY_", option.url)
-        assertEquals("https://dcdlc9f2bddfff97.xyz/player/uYYVabPmk4D65wAfx9HKuDY_", option.fields["playerUrl"])
+        assertEquals(player, option.url)
+        assertEquals(player, option.fields["playerUrl"])
+
+        Sites.remember(listOf(site))
+        val media = "https://one.makesomthingup.click/uYYVabPmk4D65wAfx9HKuDY_/master.m3u8"
+        val resolver = AddonSourceResolver(object : WebTransport {
+            override suspend fun request(request: WebRequest): WebResponse {
+                assertEquals(player, request.url)
+                assertEquals(page, request.referer)
+                return WebResponse(request.url, """const playerConfig = { file: "$media" };""")
+            }
+        })
+        assertEquals(media, resolver.resolve(option).url)
     }
 
-    @Test fun gameOfThronesSamplePreservesEpisodeSpecificPlayer() {
+    @Test fun gameOfThronesSampleResolvesEpisodeSpecificHlsAndBrowserContextHeaders() = runBlocking {
         val id = "wzx5XyPILUnFSPfVXevYousY"
         val page = "$base/dizi/game-of-thrones/sezon/1/bolum/1"
         val player = "https://dcdlc9f2bddfff97.xyz/player/$id"
@@ -109,6 +123,25 @@ class Dizi89CatalogTest {
         val detail = parser.detail(html, Card(ContentRef(site.id, page, ContentKind.EPISODE), "Game of Thrones - 1. Sezon 1. Bölüm"))
         val option = detail.options.single()
         assertEquals(player, option.url)
-        assertEquals(player, option.fields["playerUrl"])
+
+        Sites.remember(listOf(site))
+        fun resolver(host: String) = AddonSourceResolver(object : WebTransport {
+            override suspend fun request(request: WebRequest): WebResponse {
+                assertEquals(player, request.url)
+                assertEquals(page, request.referer)
+                return WebResponse(request.url, """const playerConfig = { file: "https://$host/$id/master.m3u8" };""")
+            }
+        })
+        val resolver = resolver("one.makesomthingup.click")
+        val resolved = resolver.resolve(option)
+        assertEquals("https://one.makesomthingup.click/$id/master.m3u8", resolved.url)
+        assertEquals(StreamType.HLS, resolved.type)
+        assertEquals(player, resolved.referer)
+        assertEquals("https://dcdlc9f2bddfff97.xyz", resolved.headers["Origin"])
+        assertEquals(SiteHttpPolicy.BROWSER_USER_AGENT, resolved.userAgent)
+
+        val rotatedHost = resolver("cdn4.makesomthingup.click").resolve(option)
+        assertEquals("https://cdn4.makesomthingup.click/$id/master.m3u8", rotatedHost.url)
+        assertEquals(resolved.referer, rotatedHost.referer)
     }
 }

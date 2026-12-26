@@ -19,6 +19,7 @@
     <string name="classic_sort">Sırala: %1$s</string>
     <string name="classic_sort_title">Sırala</string>
     <string name="classic_default_order">Varsayılan sıra</string>
+    <string name="classic_recent_order">Yeni eklenenler · site sırası</string>
     <string name="classic_newest_order">Yıl: yeniden eskiye</string>
     <string name="classic_rating_order">IMDb puanı</string>
     <string name="classic_title_order">Ad: A–Z</string>
@@ -60,4 +61,11 @@
     <item type="id" name="classic_filter" />
     <item type="id" name="classic_sort" />
     <item type="id" name="classic_setup_start" />
+    <string name="classic_filter_local">Yerli</string>
+    <string name="classic_filter_foreign">Yabancı</string>
+    <string name="classic_filter_dubbed">Türkçe Dublaj</string>
+    <string name="classic_filter_action">Aksiyon</string>
+    <string name="classic_filter_comedy">Komedi</string>
+    <string name="classic_filter_scifi">Bilim Kurgu</string>
+    <string name="classic_filter_romance">Romantik</string>
 </resources>

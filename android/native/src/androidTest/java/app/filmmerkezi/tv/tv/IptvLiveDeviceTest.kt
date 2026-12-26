@@ -19,6 +19,54 @@ import java.io.File
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class IptvLiveDeviceTest {
+    @Test fun trtHaberManifestAndPlayback(): Unit = runBlocking {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val context = instrument.targetContext
+        val manifest = requireNotNull(app.filmmerkezi.tv.updates.UserIptvNetwork.address(
+            "https://tv-trthaber.medya.trt.com.tr/master.m3u8"))
+        val (body, _) = app.filmmerkezi.tv.updates.UserIptvNetwork.fetch(manifest, 1024 * 1024)
+        assertTrue(body.startsWith("#EXTM3U"))
+        println("TRT Haber master size: ${body.toByteArray().size} bytes")
+        ActivityScenario.launch(TvActivity::class.java).use { scenario ->
+            lateinit var player: androidx.media3.exoplayer.ExoPlayer
+            scenario.onActivity { activity ->
+                val network = app.filmmerkezi.tv.updates.UserIptvNetwork.client
+                player = androidx.media3.exoplayer.ExoPlayer.Builder(activity).setMediaSourceFactory(
+                    androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                        androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(network))).build()
+                activity.setContentView(PlayerView(context).apply { this.player = player })
+                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(manifest.toString()))
+                player.prepare()
+                player.play()
+            }
+            try {
+                kotlinx.coroutines.withTimeout(55_000) {
+                    var lastFrameCount = 0
+                    var lastSample = android.os.SystemClock.elapsedRealtime()
+                    var shownFor = 0L
+                    while (true) {
+                        scenario.onActivity {
+                            player.playerError?.let { throw AssertionError("TRT Haber playback error", it) }
+                            val counters = player.videoDecoderCounters
+                            counters?.ensureUpdated()
+                            val frames = counters?.renderedOutputBufferCount ?: 0
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            // A sliding live window can reset currentPosition while video advances.
+                            if (lastFrameCount > 0 && frames > lastFrameCount && player.isPlaying) shownFor += now - lastSample
+                            lastSample = now
+                            lastFrameCount = frames
+                        }
+                        if (shownFor >= 15_000) {
+                            println("TRT Haber: $lastFrameCount rendered frames, ${shownFor} ms advancing")
+                            break
+                        }
+                        delay(250)
+                    }
+                }
+            } finally { scenario.onActivity { player.release() } }
+        }
+    }
+
     private fun views(view: View): Sequence<View> = sequence {
         yield(view)
         if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(views(view.getChildAt(i)))
@@ -156,7 +204,18 @@ class IptvLiveDeviceTest {
                     val view = playerViews(it).singleOrNull()
                     view?.player === player && view!!.width >= it.window.decorView.width - 4
                 }
+                key(KeyEvent.KEYCODE_CHANNEL_UP)
+                until("Channel Up did not stay in full screen") {
+                    val view = playerViews(it).singleOrNull()
+                    view != null && view.width >= it.window.decorView.width - 4
+                }
+                key(KeyEvent.KEYCODE_CHANNEL_DOWN)
+                until("Channel Down did not stay in full screen") {
+                    val view = playerViews(it).singleOrNull()
+                    view != null && view.width >= it.window.decorView.width - 4
+                }
                 scenario.onActivity {
+                    player = playerViews(it).single().player
                     playerViews(it).single().findViewById<View>(R.id.fm_player_audio).performClick()
                 }
                 key(KeyEvent.KEYCODE_BACK)

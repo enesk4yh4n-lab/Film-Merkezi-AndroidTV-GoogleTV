@@ -30,6 +30,12 @@ class SeriesTrackingStore(context:Context,name:String="film-series.db"):AutoClos
     }
     private fun write(db:SQLiteDatabase,s:SeriesTracking){db.insertWithOnConflict("series",null,ContentValues().apply{put("work",ContentIdentity.key(s.card));put("card",Contracts.card(s.card).toString());put("following",if(s.following)1 else 0);put("known",JSONArray(s.known.toList()).toString());put("pending",JSONArray(s.pending.toList()).toString());put("checked",s.checkedAt)},SQLiteDatabase.CONFLICT_REPLACE)}
     suspend fun state(c:Card)=io{read(it,c)}
+    suspend fun restoreFollowing(previous:SeriesTracking)=io{db->
+        // Restore tracking fields only; marks live in a separate table and keep later manual edits.
+        val current=read(db,previous.card)
+        if(!current.following)write(db,previous.copy(marks=current.marks,
+            pending=previous.pending.filter{current.marks[it]!=true}.toSet()))
+    }
     suspend fun followed()=io{db->db.rawQuery("SELECT card FROM series WHERE following=1 ORDER BY checked ASC LIMIT 100",null).use{r->buildList{while(r.moveToNext())add(read(db,Contracts.readCard(JSONObject(r.getString(0)))))}}}
     suspend fun follow(c:Card,episodes:List<Episode>,enabled:Boolean)=io{db->
         if(enabled&&episodes.isEmpty())throw DataFailure(FailureKind.PARSE,"Takip için önce bölüm listesini yenileyin","following")

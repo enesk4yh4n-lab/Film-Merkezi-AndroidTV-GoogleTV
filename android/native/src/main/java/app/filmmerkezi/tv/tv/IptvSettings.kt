@@ -3,6 +3,7 @@ package app.filmmerkezi.tv.tv
 import android.app.Activity
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -43,12 +44,13 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
     private val refreshing = mutableSetOf<String>()
     private val refreshFailed = mutableSetOf<String>()
     private val channelCounts = mutableMapOf<String, Pair<Long, Int>>()
+    private var activeXtreamSyncId: String? = null
 
     private class Search(var query: String = "", var results: GitHubIptvResults? = null,
         var noNewLists: Boolean = false)
 
     private data class FileRequest(val directory: Boolean, val entry: IptvList?, val returnTo: () -> Unit)
-    private enum class LocalFiles { APP, DOWNLOADS }
+    private enum class LocalFiles { APP, STORAGE }
     private data class Document(val id: String, val name: String, val directory: Boolean)
     private data class ImportedFile(val name: String, val body: String)
     private var active = true
@@ -81,12 +83,26 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
                 in refreshFailed -> s(R.string.live_refresh_failed)
                 else -> s(if (list.enabled) R.string.settings_on else R.string.settings_off)
             }
-            list.name + "\n" + listOfNotNull(type, count?.let { activity.getString(R.string.live_result_count, it) }, status)
+            val sync = store.xtreamSyncProgress.value[list.id]
+            val syncStatus = when {
+                sync?.running == true -> activity.getString(R.string.iptv_xtream_sync_running_label,
+                    sync.completedCategories, sync.totalCategories)
+                sync?.paused == true -> s(R.string.iptv_xtream_sync_resume)
+                else -> null
+            }
+            list.name + "\n" + listOfNotNull(type, count?.let { activity.getString(R.string.live_result_count, it) },
+                syncStatus, status)
                 .joinToString(" · ")
         }
         val rows = entries()
         val focused = rows.indexOfFirst { it.id == focusId }
-        val window = menu().setTitle(title).header(actions(add), add.takeIf { focused < 0 })
+        val phone=button(R.string.iptv_phone_add) {
+            dialog?.dismiss()
+            dialog=PhoneIptvPairingDialog(activity,scope,store).open {
+                activity.window.decorView.post { if(active&&activity.hasWindowFocus())lists() }
+            }
+        }
+        val window = menu().setTitle(title).header(if(xtream)actions(add)else actions(add,phone), add.takeIf { focused < 0 })
             .itemMaxLines(3).onInlineChoice { _, _ -> false }
             .setMessage(if (rows.isEmpty()) s(if (xtream) R.string.iptv_no_accounts else R.string.iptv_no_lists) else "")
             .setItems(labels(rows).toTypedArray()) { _, index -> entries().getOrNull(index)?.let(::options) }
@@ -105,8 +121,12 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
                 loadCounts(entries(), ::render)
             }
         }
+        val syncObservation = scope.launch {
+            store.xtreamSyncProgress.collect { render() }
+        }
         window.onClosed {
             observation.cancel()
+            syncObservation.cancel()
             if (dialog === window) refreshLabels = null
         }
     }
@@ -304,7 +324,7 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
         val browsing = tree != null || localFiles != null
         val title = when (localFiles) {
             LocalFiles.APP -> R.string.iptv_app_files
-            LocalFiles.DOWNLOADS -> R.string.iptv_downloads
+            LocalFiles.STORAGE -> R.string.iptv_device_storage
             null -> R.string.iptv_add_file
         }
         val window = menu().setTitle(current?.name ?: s(title))
@@ -332,7 +352,7 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
                     else children(requireNotNull(tree), current?.id) { job.ensureActive() } to null
                 }
                 documents = rows
-                val status = listOfNotNull(notice?.let(::s), if (documents.isNotEmpty()) null
+                val status = listOfNotNull(notice?.let(::s), locationPath?.let{activity.getString(R.string.iptv_folder_location,it)}, if (documents.isNotEmpty()) null
                     else if (locationPath != null) activity.getString(R.string.iptv_empty_local_folder, locationPath)
                     else s(R.string.iptv_empty_folder)).joinToString("\n")
                 if (active && dialog === window && window.isShowing)
@@ -360,11 +380,20 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
                     }
                 external.distinct().ifEmpty { listOf(File(activity.filesDir, "iptv-import").apply { mkdirs() }.canonicalFile) }
             }
-            LocalFiles.DOWNLOADS -> listOf(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).canonicalFile)
+            LocalFiles.STORAGE -> {
+                val primary=Environment.getExternalStorageDirectory().canonicalFile
+                val removable=runCatching{activity.getExternalFilesDirs(null)}.getOrDefault(emptyArray()).filterNotNull().mapNotNull { files ->
+                    val data=files.parentFile?.parentFile
+                    data?.takeIf{it.name=="data"&&it.parentFile?.name=="Android"}?.parentFile?.parentFile
+                }
+                (listOf(primary)+removable).map{it.canonicalFile}.filter{it.isDirectory&&it.canRead()}.distinct()
+                    .ifEmpty{throw IOException("IPTV storage unavailable")}
+            }
         }
         val parent = current?.let { File(it.id).canonicalFile } ?: roots.singleOrNull()
         if (parent == null) return roots.mapIndexed { index, file ->
-            Document(file.path, activity.getString(R.string.iptv_app_volume, index + 1), true)
+            Document(file.path, if(location==LocalFiles.APP)activity.getString(R.string.iptv_app_volume,index+1)
+                else file.path, true)
         } to null
         require(roots.any { parent == it || parent.path.startsWith(it.path + File.separator) })
         if (!parent.exists()) return emptyList<Document>() to parent.path
@@ -426,7 +455,7 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
         if (Build.VERSION.SDK_INT > 28) {
             folders(request.entry, request.returnTo, localFiles = LocalFiles.APP, notice = R.string.iptv_system_picker_missing)
         } else if (activity.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
-            folders(request.entry, request.returnTo, localFiles = LocalFiles.DOWNLOADS)
+            folders(request.entry, request.returnTo, localFiles = LocalFiles.STORAGE)
         } else {
             pendingDownloads = request
             activity.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), DOWNLOAD_PERMISSION)
@@ -438,7 +467,7 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
         val pending = pendingDownloads ?: return
         pendingDownloads = null
         if (!active) return
-        if (granted) folders(pending.entry, pending.returnTo, localFiles = LocalFiles.DOWNLOADS)
+        if (granted) folders(pending.entry, pending.returnTo, localFiles = LocalFiles.STORAGE)
         else folders(pending.entry, pending.returnTo, localFiles = LocalFiles.APP, notice = R.string.iptv_downloads_denied)
     }
 
@@ -503,21 +532,74 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
                         }
                     }.setNegativeButton(R.string.tv_cancel) { _, _ -> options(list) })
                 4 -> if (list.document.isNotEmpty()) folders(list, returnTo)
-                else progress(returnTo = returnTo, failure = R.string.iptv_xtream_failed) {
-                    if (list.xtreamCacheKey.isEmpty()) {
-                        val base = requireNotNull(XtreamIptv.server(list.address))
-                        val account = requireNotNull(list.xtream)
-                        val session = XtreamIptv.login(base, account)
-                        val indexed = list.copy(xtream = XtreamAccount(account.username, account.password,
-                            transportStream = session.transportStream))
-                        store.saveIndexed(indexed, session.categories)
+                else if (store.xtreamSyncProgress.value[list.id]?.running == true) {
+                    showXtreamSync(list, returnTo)
+                } else if (list.xtreamCacheKey.isNotEmpty()) {
+                    scope.launch {
+                        try {
+                            store.startXtreamSync(list.id)
+                            showXtreamSync(list, returnTo)
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) {
+                            message(R.string.iptv_xtream_failed)
+                            returnTo()
+                        }
                     }
+                } else progress(returnTo = { showXtreamSync(list, returnTo) },
+                    failure = R.string.iptv_xtream_failed) {
+                    val base = requireNotNull(XtreamIptv.server(list.address))
+                    val account = requireNotNull(list.xtream)
+                    val session = XtreamIptv.login(base, account)
+                    val indexed = list.copy(xtream = XtreamAccount(account.username, account.password,
+                        transportStream = session.transportStream))
+                    store.saveIndexed(indexed, session.categories)
                     store.startXtreamSync(list.id)
-                    message(R.string.iptv_xtream_sync_started)
                 }
             }
         })
         dialog?.setOnCancelListener { returnTo() }
+    }
+
+    private fun showXtreamSync(list: IptvList, returnTo: () -> Unit) {
+        val text = ClassicUi.text(activity, "")
+        val window = menu().setTitle(list.name).setView(text)
+            .setNegativeButton(R.string.iptv_xtream_sync_pause) { _, _ ->
+                scope.launch {
+                    store.pauseXtreamSync(list.id)
+                    if (active) returnTo()
+                }
+            }.create()
+        dialog = window
+        activeXtreamSyncId = list.id
+        val observer = scope.launch {
+            store.xtreamSyncProgress.collect { progress ->
+                val value = progress[list.id] ?: return@collect
+                if (!active || dialog !== window) return@collect
+                text.text = when {
+                    value.running -> activity.getString(R.string.iptv_xtream_sync_progress,
+                        value.completedCategories, value.totalCategories, value.failedCategories) +
+                        if (value.currentCategory.isBlank()) "" else "\n" +
+                            activity.getString(R.string.iptv_xtream_sync_current, value.currentCategory)
+                    value.paused -> activity.getString(R.string.iptv_xtream_sync_paused,
+                        value.completedCategories, value.totalCategories, value.failedCategories)
+                    value.totalCategories == 0 -> s(R.string.iptv_xtream_sync_up_to_date)
+                    else -> activity.getString(R.string.iptv_xtream_sync_complete,
+                        value.completedCategories, value.failedCategories)
+                }
+                window.getButton(DialogInterface.BUTTON_NEGATIVE).text =
+                    activity.getString(if (value.running) R.string.iptv_xtream_sync_pause else R.string.iptv_xtream_sync_close)
+            }
+        }
+        window.onClosed {
+            observer.cancel()
+            if (activeXtreamSyncId == list.id) activeXtreamSyncId = null
+        }
+        window.setOnCancelListener {
+            if (store.xtreamSyncProgress.value[list.id]?.running == true)
+                scope.launch { store.pauseXtreamSync(list.id) }
+            if (active) returnTo()
+        }
+        window.show()
     }
 
     private fun refresh(list: IptvList, returnTo: () -> Unit) {
@@ -687,7 +769,7 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
                     store.save(value)
                 } else {
                     store.saveIndexed(value, session.categories)
-                    if (category != null && !store.loadXtreamGroup(category.name, value.name, false))
+                    if (category != null && !store.loadXtreamGroup(category.name, value.name, false,XtreamIptv.categoryKind(category.id)))
                         message(R.string.live_refresh_failed)
                 }
             }
@@ -778,6 +860,9 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
 
     fun dispose() {
         active = false
+        activeXtreamSyncId?.takeIf { store.xtreamSyncProgress.value[it]?.running == true }?.let { id ->
+            scope.launch { store.pauseXtreamSync(id) }
+        }
         operation?.cancel()
         searchJob?.cancel()
         countJob?.cancel()

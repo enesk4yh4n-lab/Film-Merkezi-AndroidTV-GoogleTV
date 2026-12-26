@@ -1,0 +1,122 @@
+package app.filmmerkezi.tv.updates
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.util.AtomicFile
+import app.filmmerkezi.tv.core.TextKey
+import java.io.File
+
+/** Immutable generations: publish the generation in user-iptv.json only after both writes succeed. */
+internal class PlaylistChannelCache(context: Context, directory: File, name: String) : SQLiteOpenHelper(
+    context.applicationContext, name, null, 3
+) {
+    private val bodies = File(directory, "$name-bodies")
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE entry(owner TEXT NOT NULL, position INTEGER NOT NULL,
+            stable TEXT NOT NULL, name TEXT NOT NULL, searchable TEXT NOT NULL, category TEXT NOT NULL,
+            guide TEXT NOT NULL, logo TEXT NOT NULL, url TEXT NOT NULL, event INTEGER NOT NULL,
+            channel_key TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'LIVE', request_headers TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(owner,position))""")
+        db.execSQL("CREATE INDEX entry_group ON entry(owner,category,position)")
+    }
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if(oldVersion<2) db.execSQL("ALTER TABLE entry ADD COLUMN kind TEXT NOT NULL DEFAULT 'LIVE'")
+        if(oldVersion<3) db.execSQL("ALTER TABLE entry ADD COLUMN request_headers TEXT NOT NULL DEFAULT '{}'")
+    }
+    private fun body(key: String): AtomicFile {
+        require(key.matches(Regex("[a-f0-9-]{36}")))
+        check(bodies.isDirectory || bodies.mkdirs())
+        return AtomicFile(File(bodies, "$key.m3u"))
+    }
+    fun read(key: String): String = body(key).openRead().use {
+        UserIptvNetwork.read(it, UserIptvParser.normalizedLimit).toString(Charsets.UTF_8)
+    }
+    fun write(key: String, parsed: UserIptvParser.Parsed, check: () -> Unit) {
+        val target = body(key)
+        val output = target.startWrite()
+        try {
+            output.write(parsed.normalized.toByteArray(Charsets.UTF_8))
+            target.finishWrite(output)
+        } catch (e: Exception) {
+            target.failWrite(output)
+            throw e
+        }
+        try {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                db.compileStatement("INSERT INTO entry(owner,position,stable,name,searchable,category,guide,logo,url,event,channel_key,kind,request_headers) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").use { statement ->
+                    parsed.channels.forEachIndexed { position, row ->
+                        check()
+                        listOf(key, position.toString(), row.id, row.name, TextKey.fold(row.name), row.group,
+                            row.tvgId, row.logo, row.url, if (row.event) "1" else "0",
+                            LiveChannels.channelNameKey(row.name),row.mediaKind.name,org.json.JSONObject(row.requestHeaders).toString()).forEachIndexed { index, value ->
+                            statement.bindString(index + 1, value)
+                        }
+                        statement.executeInsert()
+                    }
+                }
+                check()
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+        } catch (e: Exception) {
+            remove(key)
+            throw e
+        }
+    }
+    fun groups(lists: List<IptvList>,kind:IptvMediaKind): List<Pair<String, String>> = lists.flatMap { list ->
+        readableDatabase.rawQuery("SELECT DISTINCT category FROM entry WHERE owner=? AND kind=? ORDER BY category",
+            arrayOf(list.playlistCacheKey,kind.name)).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getString(0) to list.name) }
+        }
+    }.distinct()
+
+    fun channels(lists: List<IptvList>, group: String?, terms: List<String>, allowed: Set<String>?,
+        hidden: Set<String>, limit: Int, alphabetical: Boolean, allowedChannels: Map<String, Boolean>,
+        hiddenChannels: Map<String, Boolean>, eventsOnly: Boolean,mediaKind:IptvMediaKind): List<LiveChannel> {
+        if (lists.isEmpty()) return emptyList()
+        val byKey = lists.associateBy(IptvList::playlistCacheKey)
+        val args = byKey.keys.toMutableList()
+        val where = mutableListOf("owner IN (${args.joinToString(",") { "?" }})")
+        where.add("kind=?");args.add(mediaKind.name)
+        if (group != null) { where.add("category=?"); args.add(group) }
+        if (eventsOnly) where.add("event=1")
+        for (term in terms) { where.add("instr(searchable,?)>0"); args.add(TextKey.fold(term)) }
+        // Cursor pages keep the Java heap bounded, including very large favourite/hidden sets.
+        val sql = "SELECT stable,name,category,url,guide,logo,event,channel_key,owner,request_headers FROM entry WHERE " +
+            where.joinToString(" AND ") + " ORDER BY " +
+            (if (alphabetical) "searchable,owner,position" else "owner,position") + " LIMIT 400 OFFSET ?"
+        var offset = 0
+        return buildList {
+            while (size < limit) {
+                var visited = 0
+                readableDatabase.rawQuery(sql, (args + offset.toString()).toTypedArray()).use { cursor ->
+                    while (size < limit && cursor.moveToNext()) {
+                        visited++
+                        val id = cursor.getString(0)
+                        val event = cursor.getInt(6) != 0
+                        val key = cursor.getString(7)
+                        val favourite = (if (event || mediaKind != IptvMediaKind.LIVE) null else allowedChannels[key]) ?: (allowed?.contains(id) == true)
+                        val excluded = (if (event || mediaKind != IptvMediaKind.LIVE) null else hiddenChannels[key]) ?: (id in hidden)
+                        if (excluded || allowed != null && !favourite) continue
+                        val list = byKey.getValue(cursor.getString(8))
+                        val headerObject=org.json.JSONObject(cursor.getString(9))
+                        val headers=headerObject.keys().asSequence().associateWith{headerObject.getString(it)}
+                        add(LiveChannel(id, cursor.getString(1), cursor.getString(2), cursor.getString(3), false,
+                            tvgId = cursor.getString(4), logo = cursor.getString(5), event = event,
+                            listId = list.id, source = list.name, publicOnly = list.publicOnly,mediaKind=mediaKind,requestHeaders=headers))
+                    }
+                }
+                if (visited < 400) break
+                offset += visited
+            }
+        }
+    }
+    fun identities(key: String): Set<String> = readableDatabase.rawQuery(
+        "SELECT DISTINCT stable FROM entry WHERE owner=?", arrayOf(key)
+    ).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+    fun remove(key: String) {
+        writableDatabase.delete("entry", "owner=?", arrayOf(key))
+        body(key).delete()
+    }
+}

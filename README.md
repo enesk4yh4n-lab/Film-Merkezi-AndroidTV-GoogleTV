@@ -2,6 +2,15 @@
 
 Film Merkezi Klasik, TV kumandasıyla kullanılan Türkçe bir katalog ve oynatma uygulamasıdır. Ortak film ve dizi araması, Listem, izleme geçmişi, kaldığı yerden devam ve dizi takibi sunar.
 
+## Son sürüm: 1.0.1
+
+- Katalog yükleme durumu, Siteler düğmesi ve kumanda kullanımı iyileştirildi.
+- IPTV dosya seçimi, HTTP yayınları ve film listelerindeki oynatıcı sayfaları desteği geliştirildi.
+- P004, P013 ve P023 güncellendi; ortak eklenti ve yayın oturumu altyapısı yenilendi.
+- P016, P017, P018 ve P022 yeni eklenti listesinden kaldırıldı.
+
+Önce uygulamayı güncelleyin; ardından Güncelleme Merkezi’nden site deponuzu yenileyip eklentileri güncelleyin.
+
 ## Sürüm güncellemeleri
 
 ### [1.0.0](https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/tag/v1.0.0)
@@ -47,9 +56,11 @@ Depo eklemeyi atlarsanız daha sonra **Seçenekler → Güncelleme Merkezi** üz
 
 Güncelleme Merkezi yeni APK ve eklentileri gösterir. APK kurulumu Android’in onay ekranından tamamlanır. Eski deneme imzasıyla kurulan uygulamalar için [kayıt aktarımı kılavuzunu](docs/android-signing-migration.md) kullanın.
 
-### Eklenti sistemi geçişi
+### Eklenti sistemi
 
-0.13.8 sürümünden itibaren her site tek P eklentisi olarak dağıtılır. Önceki P/R paketleri kullanımdan kaldırılmıştır ve yeni sistemde çalışmaz. P004, P009 ve P012 düzeltmeleri için Film Merkezi 0.13.9 veya daha güncel APK ve ilgili eklenti güncellemeleri gerekir. Eklenti deposunu Güncelleme Merkezi’nden yenileyin. Listem, geçmiş ve izleme kayıtları korunur.
+Her site tek P eklentisi olarak dağıtılır. Güncel eklentiler için **Film Merkezi 1.0.1 veya üzerini** kurun; ardından Güncelleme Merkezi’nden site deponuzu ve P paketlerini güncelleyin. Listem, geçmiş ve izleme kayıtları korunur.
+
+Önceki P/R paketleri kullanımdan kaldırılmıştır. Eski P/R kurulumu kullanıyorsanız bu paketleri kaldırıp güncel P eklentilerini yükleyin.
 
 ## Canlı TV
 

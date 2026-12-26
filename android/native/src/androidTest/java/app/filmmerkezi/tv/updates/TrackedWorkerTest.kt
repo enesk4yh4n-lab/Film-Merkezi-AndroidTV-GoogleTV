@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import app.filmmerkezi.tv.NativeMainActivity
 import app.filmmerkezi.tv.core.*
+import app.filmmerkezi.tv.tv.TvActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -94,6 +95,94 @@ class TrackedWorkerTest {
         }
     }
 
+    fun livePlaybackRecovery() = runBlocking {
+        PilotWorkerTest().withSet("tracked-test") { client ->
+            val target = JSONArray(asset("cases.json")).getJSONObject(0)
+            val site = target.getString("id")
+            val card = Contracts.readCard(target.getJSONArray("samples").getJSONObject(0))
+            val detail = PluginWire.detail(client.call(site, "site", "detail", payload(site).put("card", Contracts.card(card))))
+            val options = detail.options.filter { it.state == OptionState.AVAILABLE }
+            assertEquals(listOf("Tek Parça", "Tek Parça 2"), options.map { it.label })
+            val sources = options.map { option ->
+                client.call(site, "resolver", "resolve", payload(site).put("option", Contracts.option(option)))
+            }
+            val result = JSONObject()
+            play(sources.first(), result, alternatives = sources.drop(1))
+            artifact("tracked-live-recovery.json", result)
+            assertTrue(result.toString(), result.getBoolean("passed"))
+            assertEquals(1, result.getInt("sourceSwitches"))
+            assertEquals(sources.last().getString("id"), result.getString("sourceId"))
+        }
+    }
+
+    fun liveEpisodeUi() = runBlocking {
+        PilotWorkerTest().withSet("tracked-test") {
+            val samples = JSONArray(asset("cases.json")).getJSONObject(0).getJSONArray("samples")
+            val settings = context.getSharedPreferences("film-settings", 0)
+            val interfaceSettings = context.getSharedPreferences("interface-preferences", 0)
+            val outputs = JSONArray()
+            val previous = settings.all
+            val previousUi = interfaceSettings.all
+            assertTrue(interfaceSettings.edit().putBoolean("configured", true).putString("style", "classic").commit())
+            assertTrue(settings.edit().putBoolean("automaticSources", true).putBoolean("crossSiteSources", true)
+                .putString("entry", "RESTART").putString("startScreen", "HOME").commit())
+            val settingsKeys = listOf("automaticSources", "crossSiteSources", "entry", "startScreen")
+            fun restore(prefs: android.content.SharedPreferences, values: Map<String, *>, keys: List<String>) {
+                val edit = prefs.edit()
+                for (key in keys) when (val value = values[key]) {
+                    is Boolean -> edit.putBoolean(key, value)
+                    is String -> edit.putString(key, value)
+                    null -> edit.remove(key)
+                    else -> error("Unexpected test preference type")
+                }
+                check(edit.commit())
+            }
+            try {
+                for (index in 0 until samples.length()) {
+                    val card = Contracts.readCard(samples.getJSONObject(index))
+                    val result = JSONObject().put("title", card.title)
+                    outputs.put(result)
+                    val activity = ins.startActivitySync(Intent(context, TvActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as TvActivity
+                    try {
+                        val args = InstrumentationRegistry.getArguments()
+                        val field = activity.javaClass.getDeclaredField(checkNotNull(args.getString("playbackField")))
+                            .apply { isAccessible = true }
+                        val snapshot = field.type.getDeclaredMethod(checkNotNull(args.getString("snapshotMethod")))
+                            .apply { isAccessible = true }
+                        val requestEpisode = activity.javaClass.getDeclaredMethod(checkNotNull(args.getString("episodeMethod")),
+                            UnifiedItem::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+                        val item = UnifiedItem(ContentIdentity.key(card), card, listOf(card))
+                        ins.runOnMainSync {
+                            requestEpisode.invoke(activity, item, true)
+                        }
+                        var state = JSONObject()
+                        val started = SystemClock.elapsedRealtime()
+                        do {
+                            delay(250)
+                            ins.runOnMainSync { state = snapshot.invoke(field.get(activity)) as JSONObject }
+                        } while (SystemClock.elapsedRealtime() - started < 55000 && state.isNull("error") &&
+                            !(state.optBoolean("firstFrame") && state.optLong("positionMs") >= 15000))
+                        result.put("positionMs", state.optLong("positionMs"))
+                            .put("firstFrame", state.optBoolean("firstFrame"))
+                            .put("sourceId", state.optString("sourceId"))
+                            .put("sourceCount", state.optInt("sourceCount"))
+                            .put("sourceSwitches", state.optInt("sourceSwitches"))
+                            .put("error", state.optString("error").replace(Regex("""https?://\S+"""), "[adres]"))
+                    } catch (error: Exception) {
+                        result.put("testError", safe(error))
+                    } finally {
+                        ins.runOnMainSync { activity.finish() }
+                        artifact("tracked-episode-ui.json", outputs)
+                    }
+                }
+            } finally {
+                restore(settings, previous, settingsKeys)
+                restore(interfaceSettings, previousUi, listOf("configured", "style", "setup-step"))
+            }
+        }
+    }
+
     fun untestedPlayback() = runBlocking {
         PilotWorkerTest().withSet("tracked-test") { client ->
             val targetFile = InstrumentationRegistry.getArguments().getString("trackedTargets") ?: "untested.json"
@@ -176,7 +265,8 @@ class TrackedWorkerTest {
         .put("http", (error as? DataFailure)?.httpCode ?: JSONObject.NULL)
         .put("message", Regex("""https?://\S+""").replace(error.message.orEmpty(), "[adres]").take(220))
 
-    private suspend fun play(source: JSONObject, result: JSONObject, testBudget: Long = 45000) {
+    private suspend fun play(source: JSONObject, result: JSONObject, testBudget: Long = 45000,
+        alternatives: List<JSONObject> = emptyList()) {
         val activity = ins.startActivitySync(Intent(context, NativeMainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as NativeMainActivity
         try {
@@ -188,9 +278,15 @@ class TrackedWorkerTest {
                 chain.proceed(request)
             }.build()
             ins.runOnMainSync {
-                val start = activity.javaClass.declaredMethods.single { it.name.startsWith("startSourcesWithClientForTest") }
-                start.isAccessible = true
-                start.invoke(activity, listOf(source), http)
+                if (alternatives.isEmpty()) {
+                    val start = activity.javaClass.declaredMethods.single { it.name.startsWith("startSourcesWithClientForTest") }
+                    start.isAccessible = true
+                    start.invoke(activity, listOf(source), http)
+                } else {
+                    val start = activity.javaClass.declaredMethods.single { it.name.startsWith("startSourcesForTest") && it.parameterCount == 3 }
+                    start.isAccessible = true
+                    start.invoke(activity, listOf(source) + alternatives, null, null)
+                }
             }
             var state = JSONObject()
             val began = SystemClock.elapsedRealtime()
@@ -205,6 +301,8 @@ class TrackedWorkerTest {
                 .put("heapLimitBytes", Runtime.getRuntime().maxMemory())
                 .put("bufferTargetBytes", state.optInt("bufferTargetBytes"))
                 .put("engineInstances", state.optInt("engineInstancesUsed"))
+                .put("sourceSwitches", state.optInt("sourceSwitches"))
+                .put("sourceId", state.optString("sourceId"))
                 .put("headersMatch", requests.isNotEmpty() && requests.all { it })
                 .put("passed", rendered && position >= 15000 && state.isNull("error") && state.optInt("engineInstancesUsed") == 1)
                 .put("playbackError", if (state.isNull("error")) JSONObject.NULL else

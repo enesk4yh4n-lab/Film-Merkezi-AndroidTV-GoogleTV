@@ -1,0 +1,8 @@
+<resources>
+    <string name="iptv_kind_live">Canlı</string>
+    <string name="iptv_kind_movies">IPTV Filmler</string>
+    <string name="iptv_kind_series">IPTV Diziler</string>
+    <string name="iptv_media_search">İçerik ara</string>
+    <string name="iptv_media_preview">İçeriği seçip izlemek için OK tuşuna basın</string>
+    <string name="iptv_media_result_count">%1$d içerik</string>
+</resources>

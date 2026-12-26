@@ -8,6 +8,14 @@ class WorkIdentityTest {
     private fun checked(c:Card,kind:ContentKind=c.ref.kind,year:Int?=c.year,original:String=c.originalTitle)=c.copy(identityEvidence=IdentityEvidence(c.ref.pageUrl,kind,year,originalTitle=original,typeVerified=true,yearVerified=year!=null,detailChecked=true))
     private fun state(a:Card,b:Card)=ContentIdentity.decide(a,b).state
     @Test fun presentationSuffixes(){listOf("Loki 1. Sezon Türkçe Dublaj izle","Loki 2. Sezon Netflix Dizileri","Loki Disney Plus Dizisi izle","Loki HBO Max Dizileri","Loki Hint Filmleri").forEach{assertEquals("Loki",ContentIdentity.cleanTitle(it,2021))}}
+    @Test fun displayedTitleUsesReleaseEvidenceAndPreservesEpisodeLabels(){
+        val movie=c("Örnek 2020",1999)
+        assertEquals("Örnek",ContentIdentity.displayTitle(checked(movie,year=2020)))
+        assertEquals("Örnek 2020",ContentIdentity.displayTitle(movie))
+        assertEquals("Örnek",ContentIdentity.displayTitle(movie.copy(year=null)))
+        val episode=c("Örnek 2. Sezon 3. Bölüm",2020).let{it.copy(ref=it.ref.copy(kind=ContentKind.EPISODE))}
+        assertEquals(episode.title,ContentIdentity.displayTitle(episode))
+    }
     @Test fun meaningfulNumbersStay(){assertEquals("Matrix 2: Reloaded",ContentIdentity.cleanTitle("Matrix 2: Reloaded"));assertNotEquals(ContentIdentity.facts(c("Agents of SHIELD: Slingshot")).names,ContentIdentity.facts(c("Agents of SHIELD")).names)}
     @Test fun nestedMarketingAndEditionSuffixes(){
         for(title in listOf("Bir Eser Disney Plus Filmleri izle","Bir Eser Netflix Dizileri Full HD Film izle","Bir Eser Türkçe Dublaj ve Altyazılı 1080p izle","Bir Eser (Extended Versiyon)","Bir Eser Disney Plus izle"))assertEquals(title,"Bir Eser",ContentIdentity.cleanTitle(title))

@@ -11,7 +11,7 @@ class CatalogFiltersTest {
         return SiteFilters.options(site,html)
     }
     @Test fun allConfiguredSitesDeclareRealAndPartialCoverage(){
-        val expected=mapOf("hdfilmcehennemi" to 4,"dizibox" to 3,"filmcibaba" to 1,"filmifullizle" to 4,"filmizlebabam" to 0,"filmizlehell" to 2,"filmmakinesi" to 0,"fixfullfilmizle" to 1,"fullhdfilmizlesene" to 0,"hdfilmdelisi" to 1,"lovefilmizle" to 3,"sinemacc" to 4,"turkcefilmler" to 1,"ddizi" to 0,"dizipal" to 1,"diziboxum" to 0)
+        val expected=mapOf("hdfilmcehennemi" to 4,"dizibox" to 3,"filmcibaba" to 1,"filmifullizle" to 1,"filmizlebabam" to 0,"filmizlehell" to 1,"filmmakinesi" to 0,"fixfullfilmizle" to 1,"fullhdfilmizlesene" to 0,"hdfilmdelisi" to 1,"lovefilmizle" to 3,"sinemacc" to 4,"turkcefilmler" to 1,"ddizi" to 0,"dizipal" to 1,"diziboxum" to 0)
         assertEquals(Sites.all.map{it.id}.toSet(),expected.keys)
         for(site in Sites.all){val q=CatalogQuery(genre="Aksiyon",year=2024,language="dublaj",minRating=7.0);val p=SiteFilters.plan(site,q,options(site));assertEquals(site.id,expected[site.id],p.coverage.remote.size);assertEquals(4-p.coverage.remote.size,p.coverage.local.size)}
     }
@@ -35,5 +35,13 @@ class CatalogFiltersTest {
             val site=Sites.get(id);val plan=SiteFilters.plan(site,CatalogQuery(ContentKind.SERIES,genre="Aksiyon",year=2024,order=CatalogOrder.RATING),options(site))
             assertNull(id,plan.request);assertEquals(setOf("genre","year"),plan.coverage.local);assertTrue(plan.coverage.remote.isEmpty())
         }
+    }
+    @Test fun originFilterMatchesLocalAndForeign(){
+        val tr=Card(ContentRef("filmcibaba","https://filmizle.ink/yerli/"),"Yerli",productionCountries=listOf("Türkiye"))
+        val us=Card(ContentRef("filmcibaba","https://filmizle.ink/yabanci/"),"Yabanci",productionCountries=listOf("US"))
+        assertTrue(CatalogQuery(origin=CatalogOrigin.LOCAL).accepts(tr))
+        assertFalse(CatalogQuery(origin=CatalogOrigin.LOCAL).accepts(us))
+        assertTrue(CatalogQuery(origin=CatalogOrigin.FOREIGN).accepts(us))
+        assertFalse(CatalogQuery(origin=CatalogOrigin.FOREIGN).accepts(tr))
     }
 }

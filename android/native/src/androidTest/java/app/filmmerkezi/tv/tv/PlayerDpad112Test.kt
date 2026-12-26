@@ -36,13 +36,19 @@ class PlayerDpad112Test {
             result.put("panelReturnNavigation",true)
             key(KeyEvent.KEYCODE_DPAD_UP);f.waitFor{f.activity.currentFocus?.id==androidx.media3.ui.R.id.exo_progress}
             key(KeyEvent.KEYCODE_DPAD_UP);f.waitFor(5000){!f.activity.snapshotForUiTest().optBoolean("controllerVisible")}
-            result.put("afterHide",f.snap())
-            key(KeyEvent.KEYCODE_DPAD_RIGHT);result.put("afterHiddenRight",f.snap());f.waitFor(5000){f.activity.snapshotForUiTest().optLong("positionMs")>=baseline+9900}
-            unchanged(baseline+10000);assertFalse(f.snap().optBoolean("controllerVisible"))
-            key(KeyEvent.KEYCODE_DPAD_LEFT);f.waitFor{f.activity.snapshotForUiTest().optLong("positionMs")<=baseline+100};unchanged(baseline)
+            val afterHide=f.snap()
+            val seekOrigin=afterHide.getLong("positionMs")
+            result.put("afterHide",afterHide)
+            fun near(positionMs:Long,expected:Long)=kotlin.math.abs(positionMs-expected)<250
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            f.waitFor(5000){near(f.activity.snapshotForUiTest().optLong("positionMs"),seekOrigin+10000)}
+            result.put("afterHiddenRight",f.snap());assertFalse(f.snap().optBoolean("controllerVisible"))
+            key(KeyEvent.KEYCODE_DPAD_LEFT)
+            f.waitFor(5000){near(f.activity.snapshotForUiTest().optLong("positionMs"),seekOrigin)}
+            result.put("afterHiddenLeft",f.snap())
             result.put("hiddenDirectSeek",true)
             key(KeyEvent.KEYCODE_DPAD_DOWN);f.waitFor{f.activity.snapshotForUiTest().optBoolean("controllerVisible")}
-            key(KeyEvent.KEYCODE_DPAD_RIGHT);f.waitFor{f.activity.currentFocus?.id==R.id.fm_player_forward};unchanged(baseline)
+            key(KeyEvent.KEYCODE_DPAD_RIGHT);f.waitFor{f.activity.currentFocus?.id==R.id.fm_player_forward};unchanged(seekOrigin)
             result.put("downStillOpensControls",true)
             assertEquals(engine,f.snap().getInt("engineIdentity"));result.put("start",start).put("end",f.snap()).put("status","PASS")
             f.screenshot("player-dpad112.png");f.stop()

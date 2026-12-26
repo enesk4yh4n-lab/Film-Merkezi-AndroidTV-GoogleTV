@@ -40,10 +40,11 @@ internal class LiveTv(
     private val activity: Activity,
     private val host: FrameLayout,
     private val fullScreenChanged: (Boolean) -> Unit,
-    openSettings: () -> Unit
+    openSettings: () -> Unit,
+    private val repository: UserIptv = UserIptv.get(activity)
 ) : LinearLayout(activity) {
     private val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val repository = UserIptv.get(activity)
+    private val pluginPlaybackSession=PluginPlaybackSession(jobs)
     private val manager = DistributionManager.get(activity)
     private var active = true
     private val logoJobs = kotlinx.coroutines.sync.Semaphore(3)
@@ -65,11 +66,19 @@ internal class LiveTv(
     private var guideChannel: String? = null
     private var offsets = emptyMap<String, Int>()
     private var all = emptyList<LiveChannel>()
+    private var groupedChannels = emptyMap<String, LiveChannel>()
     private var chosen: LiveChannel? = null
     private var playing: LiveChannel? = null
+    private data class ChannelAttempt(val channels: List<LiveChannel>, var index: Int = 0)
+    private var channelAttempt: ChannelAttempt? = null
+    private var sourceGeneration = 0L
+    private var previousChannelKey: String? = null
     private var engine: ExoPlayer? = null
     private var full = false
     private var tab = 0
+    private var mediaKind = IptvMediaKind.LIVE
+    private val mediaModes = LinearLayout(activity)
+    private val previewHint=ClassicUi.text(activity,s(R.string.live_preview),14f,ClassicUi.muted).apply{gravity=android.view.Gravity.CENTER}
     private var group: String? = null
     private var source: String? = null
     private var alphabetical = false
@@ -85,8 +94,11 @@ internal class LiveTv(
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         keepScreenOn = true
     }
-    private val controls = LivePlayerControls(activity, video, { playing?.let { prepareStream(it) } }, { handleBack() })
-    private val infoTitle = ClassicUi.text(activity, s(R.string.live_tv), 19f, bold = true)
+    private var manualText=false
+    private val controls = LivePlayerControls(activity, video, {
+        playing?.let { prepareStream(it, channelAttempt) }
+    }, { handleBack() },{type,automatic->if(type==androidx.media3.common.C.TRACK_TYPE_TEXT)manualText=!automatic},{!manualText})
+    private val infoTitle = ClassicUi.text(activity, s(R.string.live_tv), 19f, bold = true).apply{tag="live:info-title"}
     private val info = ClassicUi.text(activity, "", 12f, ClassicUi.muted)
     private val guideProgress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 1000
@@ -95,7 +107,7 @@ internal class LiveTv(
         visibility = GONE
     }
     private val empty = ClassicUi.text(activity, "")
-    private val stateText = ClassicUi.text(activity, s(R.string.live_loading), 11f, ClassicUi.muted)
+    private val stateText = ClassicUi.text(activity, s(R.string.live_loading), 11f, ClassicUi.muted).apply{tag="live:state"}
     private val listTitle = ClassicUi.text(activity, s(R.string.live_all_channels), 14f, bold = true)
     private val videoStatus = ClassicUi.text(activity, "", 14f).apply {
         gravity = android.view.Gravity.CENTER
@@ -137,6 +149,8 @@ internal class LiveTv(
         isFocusable = false
     }
     private val fullscreen = ClassicUi.button(activity, s(R.string.live_fullscreen)) { if (engine != null) setFullscreen(true) }
+    private val channelSources = ClassicUi.button(activity, s(R.string.live_source)) { chosen?.let(::chooseChannelSource) }
+        .apply { tag = "live:channel-sources" }
     private val favourite = ClassicUi.button(activity, s(R.string.live_favourite)) { preference(false) }
     private val hideChannel = ClassicUi.button(activity, s(R.string.live_hide)) { preference(true) }
     private var dialog: ClassicDialog? = null
@@ -178,6 +192,32 @@ internal class LiveTv(
             orientation = VERTICAL
         }
         val filters = LinearLayout(activity)
+        IptvMediaKind.entries.forEachIndexed { index, kind ->
+            mediaModes.addView(ClassicUi.button(activity, s(when(kind) {
+                IptvMediaKind.LIVE -> R.string.iptv_kind_live
+                IptvMediaKind.VOD -> R.string.iptv_kind_movies
+                IptvMediaKind.SERIES -> R.string.iptv_kind_series
+            })) {
+                if(mediaKind != kind) {
+                    stop()
+                    wantListFocus=false;focusId=null
+                    groupRequest?.cancel();groupRequest=null
+                    mediaKind=kind;group=null;tab=0;indexedGroups=emptyList();indexedRows=emptyList()
+                    for(i in 0 until mediaModes.childCount)mediaModes.getChildAt(i).isSelected=i==index
+                    (tabs.getChildAt(0) as Button).text=s(when(kind){IptvMediaKind.LIVE->R.string.live_all_channels;IptvMediaKind.VOD->R.string.iptv_kind_movies;IptvMediaKind.SERIES->R.string.iptv_kind_series})
+                    tabs.getChildAt(1).visibility=if(kind==IptvMediaKind.LIVE)VISIBLE else GONE
+                    searchButton.text=query.ifBlank{s(if(kind==IptvMediaKind.LIVE)R.string.live_search else R.string.iptv_media_search)}
+                    previewHint.setText(if(kind==IptvMediaKind.LIVE)R.string.live_preview else R.string.iptv_media_preview)
+                    updateRows()
+                    mediaModes.getChildAt(index).requestFocus()
+                    jobs.launch {
+                        val groups=repository.indexedGroups(kind)
+                        if(mediaKind==kind){indexedGroups=groups;updateRows()}
+                    }
+                }
+            }.apply { tag="iptv:kind:${kind.name}";isSelected=kind==mediaKind }, LayoutParams(dp(140),dp(30)).apply{marginEnd=dp(8)})
+        }
+        addView(mediaModes,LayoutParams(-1,-2).apply{bottomMargin=dp(5)})
         control(filters, searchButton, if (narrow) 1.9f else 4f)
         if (!narrow) filters.addView(View(activity), LayoutParams(0, 1, 2f))
         control(filters, sources, if (narrow) 1.55f else 1.4f)
@@ -200,11 +240,13 @@ internal class LiveTv(
                 if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
                 when (key) {
                     KeyEvent.KEYCODE_DPAD_UP -> {
-                        if (i == 0) searchButton.requestFocus() else tabs.getChildAt(i - 1).requestFocus()
+                        val previous=(0 until i).map{tabs.getChildAt(it)}.lastOrNull{it.isShown}
+                        (previous?:searchButton).requestFocus()
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (i < 2) tabs.getChildAt(i + 1).requestFocus()
+                        val next=(i+1 until tabs.childCount).map{tabs.getChildAt(it)}.firstOrNull{it.isShown}
+                        if (next!=null) next.requestFocus()
                         else if (!focusCategory(0)) hidden.requestFocus()
                         true
                     }
@@ -250,12 +292,11 @@ internal class LiveTv(
         programmeCard.addView(guideProgress, LayoutParams(-1, dp(6)).apply { topMargin = dp(5) })
         right.addView(programmeCard, LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
         preview.background = ClassicUi.shape(activity, 0xFF050B13.toInt(), 7f, 0xFF39516A.toInt())
-        preview.addView(ClassicUi.text(activity, s(R.string.live_preview), 14f, ClassicUi.muted).apply {
-            gravity = android.view.Gravity.CENTER
-        }, FrameLayout.LayoutParams(-1, -1))
+        preview.addView(previewHint, FrameLayout.LayoutParams(-1, -1))
         right.addView(preview, LayoutParams(-1, if (narrow) dp(105) else 0, if (narrow) 0f else 1f))
         val actions = LinearLayout(activity)
         control(actions, fullscreen)
+        control(actions, channelSources)
         control(actions, favourite)
         control(actions, hideChannel)
         right.addView(actions, LayoutParams(-1, -2).apply { topMargin = dp(4) })
@@ -265,6 +306,7 @@ internal class LiveTv(
         host.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
         wireFocus()
         fullscreen.isEnabled = false
+        channelSources.isEnabled = false
         favourite.isEnabled = false
         hideChannel.isEnabled = false
         jobs.launch {
@@ -284,7 +326,7 @@ internal class LiveTv(
                 launch {
                     repository.catalogueRevision.collectLatest {
                         if (repository.state.value.lists.any { list -> list.xtreamCacheKey.isNotEmpty() }) delay(150)
-                        indexedGroups = repository.indexedGroups()
+                        refreshIndexedGroups()
                         updateCategories()
                         readIndexedChannels()
                     }
@@ -296,7 +338,7 @@ internal class LiveTv(
                             val guide = mutableMapOf<String, IptvGuide>()
                             val time = System.currentTimeMillis()
                             val job = currentCoroutineContext()
-                            state.lists.filter { it.enabled && it.xtreamCacheKey.isEmpty() }.forEach { input ->
+                            state.lists.filter { it.enabled && !it.indexed }.forEach { input ->
                                 val origin = input.xtream?.let { XtreamIptv.server(input.address) }
                                 val rows = UserIptvParser.playlist(input.playlist, input.id, input.name, xtreamServer = origin) {
                                     job.ensureActive()
@@ -316,7 +358,7 @@ internal class LiveTv(
                         guides = cached.second
                         offsets = state.lists.associate { it.id to it.offsetMinutes }
                         previousLists = state.lists
-                        indexedGroups = repository.indexedGroups()
+                        refreshIndexedGroups()
                     }
                     updateRows()
                 }
@@ -326,10 +368,39 @@ internal class LiveTv(
     }
 
     val firstEntry: View get() = searchButton
+    private suspend fun refreshIndexedGroups(){
+        val kind=mediaKind
+        val groups=repository.indexedGroups(kind)
+        if(kind==mediaKind)indexedGroups=groups
+    }
     internal fun dialogForTest() = dialog
+    internal fun playingForTest(): LiveChannel? = playing
+    internal fun sourceAttemptForTest(): Pair<Int, Int>? =
+        channelAttempt?.let { it.index to it.channels.size }
+    internal fun isFullscreenForTest(): Boolean = full
+    internal fun setFullscreenForTest(value: Boolean) = setFullscreen(value)
+    internal fun playFallbackForTest(channels: List<LiveChannel>) {
+        val attempt = ChannelAttempt(channels)
+        channelAttempt = attempt
+        setFullscreen(true)
+        stop(clearAttempt = false, preserveFullscreen = true)
+        prepareStream(channels.first(), attempt)
+    }
     fun containsFocus() = hasFocus() || layer.hasFocus()
 
     private fun wireFocus() {
+        for(i in 0 until mediaModes.childCount) {
+            mediaModes.getChildAt(i).setOnKeyListener{_,key,event->
+                if(event.action!=KeyEvent.ACTION_DOWN)false else when(key){
+                    KeyEvent.KEYCODE_DPAD_DOWN->searchButton.requestFocus()
+                    KeyEvent.KEYCODE_DPAD_UP->{activity.findViewById<View>(R.id.tv_nav_live_tv)?.requestFocus()?:false}
+                    else->false
+                }
+            }
+        }
+        searchButton.nextFocusUpId=mediaModes.getChildAt(0).id
+        sources.nextFocusUpId=mediaModes.getChildAt(1).id
+        settings.nextFocusUpId=mediaModes.getChildAt(2).id
         searchButton.nextFocusRightId = sources.id
         sources.nextFocusLeftId = searchButton.id
         sources.nextFocusRightId = settings.id
@@ -366,11 +437,11 @@ internal class LiveTv(
                 else -> false
             }
         }
-        for (action in listOf(fullscreen, favourite, hideChannel)) {
+        for (action in listOf(fullscreen, channelSources, favourite, hideChannel)) {
             action.nextFocusUpId = refreshList.id
             action.setOnKeyListener { _, key, event ->
                 if (event.action != KeyEvent.ACTION_DOWN || key != KeyEvent.KEYCODE_DPAD_LEFT) return@setOnKeyListener false
-                if (action == fullscreen || action == favourite && !fullscreen.isEnabled) focusChannelColumn() else false
+                if (action == fullscreen || action == channelSources && !channelSources.isEnabled) focusChannelColumn() else false
             }
         }
     }
@@ -381,7 +452,7 @@ internal class LiveTv(
     }
 
     private fun focusPreviewActions(): Boolean {
-        return (if (fullscreen.isEnabled) fullscreen else favourite).requestFocus()
+        return (if (fullscreen.isEnabled) fullscreen else if (channelSources.isEnabled) channelSources else favourite).requestFocus()
     }
 
     private fun focusCategory(position: Int): Boolean {
@@ -414,7 +485,7 @@ internal class LiveTv(
     }
 
     private fun categoryNames(): List<String> =
-        (all.filter { source == null || it.source == source }.map { it.group } +
+        (all.filter { it.mediaKind == mediaKind && (source == null || it.source == source) }.map { it.group } +
             indexedGroups.filter { source == null || it.second == source }.map { it.first })
             .filter(String::isNotBlank).distinct().sortedWith(java.text.Collator.getInstance())
 
@@ -443,6 +514,23 @@ internal class LiveTv(
                 if (group != null && group !in categoryNames()) group = null
                 updateRows()
                 loadSelectedCategory()
+            }.setNegativeButton(R.string.tv_cancel, null).show()
+    }
+
+    private fun chooseChannelSource(channel: LiveChannel) {
+        val members = LiveChannels.channelMembers(channel)
+        if (members.size < 2) {
+            play(channel)
+            return
+        }
+        val labels = members.map { member ->
+            listOf(member.source, member.name, member.group).filter(String::isNotBlank).joinToString(" · ")
+        }
+        val current = members.firstOrNull { LiveChannels.sameSource(it, playing) } ?: preferredSource(channel)
+        dialog = ClassicDialog.Builder(activity).setTitle(R.string.live_source)
+            .setSingleChoiceItems(labels.toTypedArray(), members.indexOf(current).coerceAtLeast(0)) { window, index ->
+                window.dismiss()
+                play(channel, members[index])
             }.setNegativeButton(R.string.tv_cancel, null).show()
     }
 
@@ -508,7 +596,7 @@ internal class LiveTv(
         groupRequest = jobs.launch {
             stateText.setText(R.string.live_loading)
             try {
-                val loaded = repository.loadXtreamGroup(selected, account, false)
+                val loaded = repository.loadXtreamGroup(selected, account, false,mediaKind)
                 groupRequest = null
                 if (loaded) updateRows() else stateText.setText(R.string.live_refresh_failed)
             } catch (e: CancellationException) { throw e }
@@ -519,23 +607,26 @@ internal class LiveTv(
         }
     }
 
-    private data class IndexedQuery(val group: String?, val source: String?, val query: String, val tab: Int, val alphabetical: Boolean,
-        val accounts: List<String>, val allowed: Set<String>?, val hidden: Set<String>, val revision: Long)
+    private data class IndexedQuery(val group: String?, val source: String?, val query: String, val tab: Int, val alphabetical: Boolean,val kind:IptvMediaKind,
+        val accounts: List<String>, val allowed: Set<String>?, val hidden: Set<String>,
+        val allowedChannels: Map<String, Boolean>, val hiddenChannels: Map<String, Boolean>, val revision: Long)
 
     private fun readIndexedChannels() {
         val state = repository.state.value
-        val accounts = state.lists.filter { it.enabled && it.xtreamCacheKey.isNotEmpty() }
-        val request = IndexedQuery(group, source, query, tab, alphabetical,
-            accounts.map { "${it.xtreamCacheKey}/${it.name}/${it.xtream?.transportStream}" },
+        val accounts = state.lists.filter { it.enabled && it.indexed }
+        val request = IndexedQuery(group, source, query, tab, alphabetical,mediaKind,
+            accounts.map { "${it.xtreamCacheKey}/${it.playlistCacheKey}/${it.name}/${it.xtream?.transportStream}" },
             when (tab) { 2 -> state.favourites; 3 -> state.hidden; else -> null },
-            if (tab == 3) emptySet() else state.hidden, repository.catalogueRevision.value)
+            if (tab == 3) emptySet() else state.hidden,
+            when (tab) { 2 -> state.channelFavourites; 3 -> state.channelHidden; else -> emptyMap() },
+            if (tab == 3) emptyMap() else state.channelHidden, repository.catalogueRevision.value)
         val previous = lastIndexedQuery
         if (previous == null || previous.copy(revision = request.revision) != request) indexedLimit = 200
         if (request == previous && indexedReadLimit == indexedLimit) return
         lastIndexedQuery = request
         indexedReadLimit = indexedLimit
         indexedJob?.cancel()
-        if (accounts.isEmpty() || tab == 1) {
+        if (accounts.isEmpty()) {
             indexedRows = emptyList()
             indexedGuides = emptyMap()
             moreIndexed = false
@@ -546,7 +637,7 @@ internal class LiveTv(
             try {
                 val terms = request.query.trim().split(Regex("\\s+")).filter(String::isNotBlank)
                 val rows = repository.indexedChannels(request.group, request.source, terms, request.allowed,
-                    request.hidden, limit + 1, request.alphabetical)
+                    request.hidden, limit + 1, request.alphabetical, request.allowedChannels, request.hiddenChannels, tab == 1,request.kind)
                 val guides = withContext(Dispatchers.Default) {
                     val now = System.currentTimeMillis()
                     val job = currentCoroutineContext()
@@ -576,14 +667,23 @@ internal class LiveTv(
     }
 
     private fun updateRows(readIndexed: Boolean = true) {
+        val requestedKind=mediaKind
         if (readIndexed) readIndexedChannels()
         val state = repository.state.value
+        val available = all.filter{it.mediaKind==mediaKind} + indexedRows
+        val grouped = LiveChannels.groupChannels(available)
+        groupedChannels = grouped.filterNot(LiveChannel::event).associateBy(LiveChannels::channelKey)
         val terms = app.filmmerkezi.tv.core.TextKey.fold(query).split(' ').filter(String::isNotEmpty)
-        var rows = (all + indexedRows).filter { channel ->
-            (if (tab == 3) channel.id in state.hidden else channel.id !in state.hidden) &&
-                (tab != 1 || channel.event) && (tab != 2 || channel.id in state.favourites) &&
+        val matching = if (tab != 1 && group == null && source == null && terms.isEmpty()) grouped
+        else LiveChannels.groupChannels(available.filter { channel ->
+            (tab != 1 || channel.event) &&
                 (group == null || group == channel.group) && (source == null || source == channel.source) &&
                 (terms.isEmpty() || app.filmmerkezi.tv.core.TextKey.fold(channel.name).let { name -> terms.all { it in name } })
+        })
+        var rows = matching.filter { channel ->
+            val preferences = channel.copy(variants = allChannelMembers(channel))
+            val hidden = state.isHidden(preferences)
+            if (tab == 3) hidden else !hidden && (tab != 2 || state.isFavourite(preferences))
         }
         if (alphabetical) {
             val collation = java.text.Collator.getInstance()
@@ -594,7 +694,7 @@ internal class LiveTv(
             1 -> R.string.live_matches
             2 -> R.string.live_favourites
             3 -> R.string.live_hidden
-            else -> R.string.live_all_channels
+            else -> when(mediaKind){IptvMediaKind.LIVE->R.string.live_all_channels;IptvMediaKind.VOD->R.string.iptv_kind_movies;IptvMediaKind.SERIES->R.string.iptv_kind_series}
         })
         sources.text = source ?: s(R.string.live_all_sources)
         empty.visibility = if (rows.isEmpty()) VISIBLE else GONE
@@ -604,15 +704,26 @@ internal class LiveTv(
             else -> R.string.live_no_results
         })
         if (refreshJob?.isActive != true && groupRequest?.isActive != true) stateText.text =
-            activity.getString(if (moreIndexed) R.string.live_more_result_count else R.string.live_result_count, rows.size)
+            activity.getString(if(mediaKind!=IptvMediaKind.LIVE)R.string.iptv_media_result_count else if (moreIndexed) R.string.live_more_result_count else R.string.live_result_count, rows.size)
         val preserve = list.hasFocus()
         chosen = rows.firstOrNull { it.id == chosen?.id } ?: rows.firstOrNull()
         if (preserve && rows.isEmpty()) focusSelectedCategory()
-        adapter.submitList(rows.mapIndexed { index, channel -> Row(channel, channel.id in state.favourites,
-            channel.logo.ifBlank { (guides[channel.id] ?: indexedGuides[channel.id])?.logo.orEmpty() }, index + 1) }) {
-            if ((preserve && !list.hasFocus() || wantListFocus) && rows.isNotEmpty()) focusRow()
+        adapter.submitList(rows.mapIndexed { index, channel ->
+            val members = LiveChannels.channelMembers(channel)
+            val guide = members.firstNotNullOfOrNull { guides[it.id] ?: indexedGuides[it.id] }
+            val logo = channel.logo.ifBlank { members.firstNotNullOfOrNull { it.logo.takeIf(String::isNotBlank) } ?: guide?.logo.orEmpty() }
+            Row(channel, state.isFavourite(channel.copy(variants = allChannelMembers(channel))), logo, index + 1)
+        }) {
+            val missingFocus=findFocus()==null||findFocus()===list
+            if (requestedKind==mediaKind && (preserve && missingFocus || wantListFocus) && rows.isNotEmpty()) focusRow()
         }
         showInfo()
+    }
+
+    private fun allChannelMembers(channel: LiveChannel): List<LiveChannel> {
+        if (channel.event || channel.mediaKind != IptvMediaKind.LIVE) return LiveChannels.channelMembers(channel)
+        return groupedChannels[LiveChannels.channelKey(channel)]?.let { it.variants.ifEmpty { listOf(it) } }
+            ?: LiveChannels.channelMembers(channel)
     }
 
     private fun focusRow() {
@@ -624,13 +735,18 @@ internal class LiveTv(
         focusId = rows[position].channel.id
         wantListFocus = true
         list.scrollToPosition(position)
-        list.post { list.findViewHolderForAdapterPosition(position)?.itemView?.requestFocus() }
+        val requestedId=focusId
+        list.post { if(wantListFocus&&focusId==requestedId)list.findViewHolderForAdapterPosition(position)?.itemView?.requestFocus() }
     }
 
     private fun preference(hidden: Boolean) {
         val channel = chosen ?: return
+        val reveal = hidden && tab == 3
         jobs.launch {
-            try { repository.toggle(channel.id, hidden) }
+            try {
+                val preferences = channel.copy(variants = allChannelMembers(channel))
+                repository.toggleChannelPreference(preferences, hidden, reveal)
+            }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { stateText.setText(R.string.live_list_error) }
         }
@@ -638,15 +754,25 @@ internal class LiveTv(
 
     private fun showInfo() {
         val channel = chosen
-        loadSiteGuide(channel)
-        infoTitle.text = channel?.name?.let { if (channel.id == playing?.id) "$it  ·  ${s(R.string.live_heading)}" else it }
+        val members = channel?.let(LiveChannels::channelMembers).orEmpty()
+        val guideChannel = members.firstOrNull { LiveChannels.sameSource(it, playing) }
+            ?: members.firstOrNull { guides.containsKey(it.id) || indexedGuides.containsKey(it.id) }
+            ?: members.firstOrNull()
+        loadSiteGuide(guideChannel)
+        val isPlaying = members.any { LiveChannels.sameSource(it, playing) }
+        infoTitle.text = channel?.name?.let { if (isPlaying&&channel.mediaKind==IptvMediaKind.LIVE) "$it  ·  ${s(R.string.live_heading)}" else it }
             ?: s(R.string.live_tv)
         favourite.isEnabled = channel != null
+        channelSources.isEnabled = members.size > 1
+        channelSources.text = if (members.size > 1) "${s(R.string.live_source)} (${members.size})" else s(R.string.live_source)
         hideChannel.isEnabled = channel != null
-        hideChannel.setText(if (channel?.id in repository.state.value.hidden) R.string.live_unhide else R.string.live_hide)
-        val offset = (channel?.let { offsets[it.listId] } ?: 0) * 60_000L
+        val hidden = channel?.let { repository.state.value.isHidden(it.copy(variants = allChannelMembers(it))) } == true
+        hideChannel.setText(if (hidden) R.string.live_unhide else R.string.live_hide)
+        val offset = (guideChannel?.let { offsets[it.listId] } ?: 0) * 60_000L
         val clock = System.currentTimeMillis()
-        val programmes = channel?.let { (guides[it.id] ?: indexedGuides[it.id])?.programmes ?: siteGuides[it.id]?.second }.orEmpty()
+        val programmes = guideChannel?.takeIf{it.mediaKind==IptvMediaKind.LIVE}?.let {
+            (guides[it.id] ?: indexedGuides[it.id])?.programmes ?: siteGuides[it.id]?.second
+        }.orEmpty()
         val current = programmes.firstOrNull { clock >= it.start + offset && clock < it.end + offset }
         val next = programmes.firstOrNull {
             it.start + offset in (current?.end?.plus(offset) ?: clock)..(clock + 12 * 60 * 60_000L)
@@ -658,7 +784,13 @@ internal class LiveTv(
         fun line(programme: IptvProgram, label: Int) =
             activity.getString(label, time.format(Date(programme.start + offset)), time.format(Date(programme.end + offset)), programme.title)
         info.text = if (channel == null) "" else buildList {
-            add(listOf(channel.source, channel.group).filter(String::isNotBlank).joinToString(" · "))
+            val sourceNames = members.map(LiveChannel::source).filter(String::isNotBlank).distinct()
+            add(listOf(
+                if (members.size > 1) listOf(activity.getString(R.string.live_channel_sources_count, members.size),
+                    sourceNames.joinToString(" / ")).filter(String::isNotBlank).joinToString(" · ")
+                else sourceNames.firstOrNull().orEmpty(),
+                channel.group
+            ).filter(String::isNotBlank).joinToString(" · "))
             if (current != null) {
                 add(line(current, R.string.live_now))
                 if (current.description.isNotBlank()) add(current.description)
@@ -667,7 +799,7 @@ internal class LiveTv(
                 add(line(next, R.string.live_next))
                 if (current == null && next.description.isNotBlank()) add(next.description)
             }
-            if (current == null && next == null) add(s(R.string.live_no_guide))
+            if (current == null && next == null && channel.mediaKind==IptvMediaKind.LIVE) add(s(R.string.live_no_guide))
         }.joinToString("\n")
     }
 
@@ -726,7 +858,7 @@ internal class LiveTv(
             if (force) stateText.setText(R.string.live_loading)
             try {
                 val xtreamOk = !refreshXtreamGroup ||
-                    repository.loadXtreamGroup(requireNotNull(selectedGroup), selectedSource, true)
+                    repository.loadXtreamGroup(requireNotNull(selectedGroup), selectedSource, true,mediaKind)
                 for (account in selectedXtreamAccounts) repository.refreshList(account.id)
                 val listsOk = repository.refresh(force, listIds)
                 val fresh = withContext(Dispatchers.IO) {
@@ -749,19 +881,107 @@ internal class LiveTv(
         }
     }
 
-    private fun play(channel: LiveChannel) {
-        if (playing?.id == channel.id && engine != null) {
+    private fun play(channel: LiveChannel, first: LiveChannel = preferredSource(channel)) {
+        if(channel.xtreamSeriesId.isNotEmpty()){openXtreamEpisodes(channel);return}
+        if (LiveChannels.sameSource(first, playing) && engine != null) {
             setFullscreen(true)
             return
         }
-        stop()
-        prepareStream(channel)
+        val keepFullscreen = full
+        playing?.let { current ->
+            if (LiveChannels.channelKey(current) != LiveChannels.channelKey(channel)) previousChannelKey = LiveChannels.channelKey(current)
+        }
+        val options = LiveChannels.channelMembers(channel)
+        channelAttempt = ChannelAttempt(listOf(first) + options.filterNot { LiveChannels.sameSource(it, first) })
+        stop(clearAttempt = false, preserveFullscreen = keepFullscreen)
+        prepareStream(first, channelAttempt)
+    }
+    private fun openXtreamEpisodes(series:LiveChannel) {
+        dialog?.dismiss()
+        val window=ClassicDialog.Builder(activity).setTitle(series.name).setMessage(R.string.tv_loading)
+            .setNegativeButton(R.string.tv_cancel,null).show()
+        dialog=window
+        val request=jobs.launch {
+            try {
+                val episodes=repository.xtreamEpisodes(series)
+                if(!active||!window.isShowing)return@launch
+                window.dismiss()
+                dialog=if(episodes.isEmpty())ClassicDialog.Builder(activity).setTitle(series.name).setMessage(R.string.live_no_results)
+                    .setNegativeButton(R.string.tv_back,null).show()
+                else ClassicDialog.Builder(activity).setTitle(series.name).setItems(episodes.map{it.name}.toTypedArray()){menu,index->
+                    menu.dismiss();play(episodes[index])
+                }.setNegativeButton(R.string.tv_back,null).show()
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){
+                if(active&&window.isShowing){window.dismiss();dialog=ClassicDialog.Builder(activity).setTitle(series.name)
+                    .setMessage(R.string.live_list_error).setPositiveButton(R.string.tv_retry){_,_->openXtreamEpisodes(series)}
+                    .setNegativeButton(R.string.tv_back,null).show()}
+            }
+        }
+        window.setOnCancelListener{request.cancel()}
     }
 
-    private fun prepareStream(channel: LiveChannel) {
+    private fun preferredSource(channel: LiveChannel): LiveChannel {
+        val members = LiveChannels.channelMembers(channel)
+        val preferred = if (channel.event) null else repository.preferredLiveSource(LiveChannels.preferenceKey(channel))
+        return members.firstOrNull { preferred != null && LiveChannels.sourceFingerprint(it) == preferred } ?: members.first()
+    }
+
+    fun handleRemoteKey(event: KeyEvent): Boolean {
+        if (engine == null) return false
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_NEXT -> 1
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> -1
+            KeyEvent.KEYCODE_LAST_CHANNEL -> 0
+            else -> return false
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return true
+        val rows = adapter.currentList
+        if (rows.isEmpty()) return true
+        val selected = if (direction == 0) rows.indexOfFirst { row ->
+            LiveChannels.channelMembers(row.channel).any { LiveChannels.channelKey(it) == previousChannelKey }
+        } else {
+            val current = rows.indexOfFirst { row -> LiveChannels.channelMembers(row.channel).any { LiveChannels.sameSource(it, playing) } }
+            if (current < 0) {
+                if (direction > 0) 0 else rows.lastIndex
+            } else Math.floorMod(current + direction, rows.size)
+        }
+        if (selected >= 0) {
+            val row = rows[selected].channel
+            chosen = row
+            showInfo()
+            play(row)
+        }
+        return true
+    }
+
+    private fun prepareStream(channel: LiveChannel, attempt: ChannelAttempt? = channelAttempt) {
+        val generation = ++sourceGeneration
         resolving?.cancel()
+        if(channel.listId.isNotEmpty()&&channel.xtreamOrigin.isEmpty()) {
+            stateText.setText(R.string.live_loading)
+            resolving=jobs.launch {
+                try {
+                    val source=IptvEmbeddedSources.resolve(activity,channel.url)?:UserIptvMedia.probe(channel)
+                    if(generation!=sourceGeneration)return@launch
+                    if(source==null)startPlayer(channel,channel.url)
+                    else startPlayer(channel,source.url,source.referer,source)
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){
+                    if(generation==sourceGeneration) {
+                        val code=(e as? app.filmmerkezi.tv.core.DataFailure)?.httpCode
+                        advanceSource(attempt,if(code!=null)activity.getString(R.string.iptv_source_http,code)else s(R.string.iptv_source_prepare_failed))
+                    }
+                }
+            }
+            return
+        }
         if (channel.liveSiteId.isNotEmpty() || channel.playlistPage.isNotEmpty()) {
-            val policy = signedPolicy(channel) ?: return
+            val policy = signedPolicy(channel)
+            if (policy == null) {
+                advanceSource(attempt)
+                return
+            }
             stateText.setText(R.string.live_loading)
             resolving = jobs.launch {
                 try {
@@ -769,6 +989,7 @@ internal class LiveTv(
                         val invoke = requireNotNull(app.filmmerkezi.tv.core.PluginGateway.remote)
                         val result = invoke(channel.liveSiteId, "site", "liveResolve",
                             org.json.JSONObject().put("url", channel.url))
+                        if (generation != sourceGeneration) return@launch
                         val referer = result.optString("referer")
                         require(referer.isEmpty() || policy.allows(referer, CommonNetworkPolicy.Use.SITE))
                         startPlayer(channel, result.getString("url"), referer)
@@ -779,15 +1000,39 @@ internal class LiveTv(
                         val media = withContext(Dispatchers.Default) {
                             LiveChannels.advertisedPlaylist(bytes.toString(Charsets.UTF_8), target)
                         } ?: throw IOException("Live playlist unavailable")
+                        if (generation != sourceGeneration) return@launch
                         startPlayer(channel, media)
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) {
-                    stateText.setText(R.string.live_failed)
-                    if (full) Toast.makeText(activity, R.string.live_failed, Toast.LENGTH_SHORT).show()
+                    if (generation == sourceGeneration) advanceSource(attempt)
                 }
             }
-        } else startPlayer(channel, channel.url)
+        } else {
+            try {
+                if (generation == sourceGeneration) startPlayer(channel, channel.url)
+            }
+            catch (_: Exception) { if (generation == sourceGeneration) advanceSource(attempt) }
+        }
+    }
+
+    private fun advanceSource(attempt: ChannelAttempt?, problem:String?=null) {
+        if (attempt == null || channelAttempt !== attempt) {
+            stateText.text=problem?:s(R.string.live_failed)
+            if (full) Toast.makeText(activity, R.string.live_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (attempt.index + 1 >= attempt.channels.size) {
+            channelAttempt = null
+            stop(clearAttempt = false, preserveFullscreen = true)
+            stateText.text=problem?:s(R.string.live_failed)
+            if (full) Toast.makeText(activity, R.string.live_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        stop(clearAttempt = false, preserveFullscreen = true)
+        attempt.index++
+        stateText.setText(R.string.live_loading)
+        prepareStream(attempt.channels[attempt.index], attempt)
     }
 
     private var resolving: Job? = null
@@ -799,36 +1044,39 @@ internal class LiveTv(
         return NetworkPermissionGate.client(browserClient, "site") { policy.allows(it, CommonNetworkPolicy.Use.SITE) }
     }
 
-    private fun startPlayer(channel: LiveChannel, address: String, referer: String = "") {
+    private fun startPlayer(channel: LiveChannel, address: String, referer: String = "",source:app.filmmerkezi.tv.core.ResolvedSource?=null) {
         val origin = XtreamIptv.server(channel.xtreamOrigin)
         val mediaUrl = (if (origin != null) UserIptvNetwork.xtreamAddress(address)?.takeIf {
             UserIptvNetwork.sameOrigin(it, origin)
-        } else UserIptvNetwork.address(address)) ?: return
-        val client = if (channel.listId.isNotEmpty()) {
+        } else if(channel.listId.isNotEmpty())UserIptvNetwork.userMediaAddress(address)else UserIptvNetwork.address(address)) ?: throw IOException("Live media URL unavailable")
+        val baseClient = if (channel.listId.isNotEmpty()) {
             when {
                 origin != null -> UserIptvNetwork.xtreamClient(origin, media = true)
-                channel.publicOnly -> UserIptvNetwork.publicClient
-                else -> UserIptvNetwork.client
+                else -> UserIptvNetwork.userMediaClient(mediaUrl)
             }
         } else {
             val policy = signedPolicy(channel)
             if (policy == null || !LiveChannels.mediaAllowed(policy, address)) {
-                stateText.setText(R.string.live_not_allowed)
-                return
+                throw IOException("Live media source is not allowed")
             }
             if (policy.publicLiveMedia) UserIptvNetwork.publicClient
             else NetworkPermissionGate.client(UserIptvNetwork.client, "media") { policy.allows(it, CommonNetworkPolicy.Use.MEDIA) }
         }
+        val client=if(source?.sessionCookies?.isNotEmpty()==true)baseClient.newBuilder().cookieJar(
+            app.filmmerkezi.tv.SessionCookies(app.filmmerkezi.tv.core.Contracts.source(source))).build()else baseClient
         val item = MediaItem.Builder().setMediaId(channel.id).setUri(mediaUrl.toString())
         UserIptvParser.mediaMime(mediaUrl)?.let(item::setMimeType)
-        if (playing?.id == channel.id) engine?.let {
-            it.setMediaItem(item.build())
-            it.prepare()
-            it.play()
-            return
-        }
+        if(source?.type==app.filmmerkezi.tv.core.StreamType.HLS)item.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+        if(source?.type==app.filmmerkezi.tv.core.StreamType.DASH)item.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD)
+        item.setSubtitleConfigurations(source?.subtitles.orEmpty().filter{UserIptvNetwork.publicAddress(it.url)!=null}.map{subtitle->
+            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(subtitle.url))
+                .setLanguage(subtitle.language).setLabel(subtitle.label)
+                .setMimeType(if(subtitle.format.equals("srt",true))androidx.media3.common.MimeTypes.APPLICATION_SUBRIP else androidx.media3.common.MimeTypes.TEXT_VTT).build()
+        })
         val upstream = OkHttpDataSource.Factory(client)
-        if (referer.isNotEmpty()) upstream.setDefaultRequestProperties(mapOf("Referer" to referer))
+        upstream.setDefaultRequestProperties(channel.requestHeaders+source?.headers.orEmpty()+
+            (if(source?.userAgent?.isNotBlank()==true)mapOf("User-Agent" to source.userAgent)else emptyMap())+
+            (if(referer.isNotEmpty())mapOf("Referer" to referer)else emptyMap()))
         val factory = DefaultMediaSourceFactory(DataSource.Factory {
             val dataSource = upstream.createDataSource()
             object : DataSource by dataSource {
@@ -838,10 +1086,25 @@ internal class LiveTv(
                 override fun close() = privateIo { dataSource.close() }
             }
         })
-        val player = ExoPlayer.Builder(activity).setMediaSourceFactory(factory).build()
+        pluginPlaybackSession.activate(source?.let(app.filmmerkezi.tv.core.Contracts::source))
+        if (LiveChannels.sameSource(channel, playing)) engine?.let {
+            it.setMediaSource(factory.createMediaSource(item.build()))
+            it.prepare();it.play();return
+        }
+        val preferences=app.filmmerkezi.tv.settings.SettingsRepository.get(activity).value.player
+        val buffer=preferences.buffer
+        val load=androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(buffer.minMs,buffer.maxMs,buffer.startMs,buffer.restartMs)
+            .setTargetBufferBytes(buffer.targetBytes(Runtime.getRuntime().maxMemory()))
+            .setBackBuffer(0,false).setPrioritizeTimeOverSizeThresholds(false).build()
+        val player = ExoPlayer.Builder(activity).setMediaSourceFactory(factory).setLoadControl(load)
+            .setSeekBackIncrementMs(preferences.seekSeconds*1000L).setSeekForwardIncrementMs(preferences.seekSeconds*1000L).build()
         engine = player
+        manualText=false
+        player.trackSelectionParameters=LivePlaybackPreferences.defaults(player.trackSelectionParameters,preferences)
         playing = channel
         showInfo()
+        controls.show(full, chosen?.name ?: channel.name,channel.mediaKind==IptvMediaKind.LIVE)
         fullscreen.isEnabled = true
         layer.visibility = VISIBLE
         video.player = player
@@ -849,6 +1112,18 @@ internal class LiveTv(
         videoStatus.visibility = VISIBLE
         videoStatus.setText(R.string.live_loading)
         player.addListener(object : Player.Listener {
+            override fun onTracksChanged(tracks:androidx.media3.common.Tracks){
+                if(engine===player&&!manualText){
+                    val selected=LivePlaybackPreferences.automaticText(player.trackSelectionParameters,tracks,preferences)
+                    if(selected!=player.trackSelectionParameters)player.trackSelectionParameters=selected
+                }
+            }
+            override fun onRenderedFirstFrame() {
+                if (engine === player && !channel.event) {
+                    repository.rememberLiveSource(LiveChannels.preferenceKey(channel), LiveChannels.sourceFingerprint(channel))
+                }
+            }
+
             override fun onEvents(player: Player, events: Player.Events) {
                 if (engine === player && (events.contains(Player.EVENT_TIMELINE_CHANGED) ||
                         events.contains(Player.EVENT_AVAILABLE_COMMANDS_CHANGED))) controls.updateTimeline()
@@ -856,15 +1131,12 @@ internal class LiveTv(
             override fun onPlaybackStateChanged(state: Int) {
                 if (engine === player && state == Player.STATE_READY) {
                     videoStatus.visibility = GONE
-                    stateText.text = activity.getString(R.string.live_result_count, adapter.itemCount)
+                    stateText.text = activity.getString(if(channel.mediaKind==IptvMediaKind.LIVE)R.string.live_result_count else R.string.iptv_media_result_count, adapter.itemCount)
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
                 if (engine !== player) return
-                val wasFull = full
-                stop()
-                stateText.setText(R.string.live_failed)
-                if (wasFull || fullscreen.hasFocus() || !containsFocus()) focusRow()
+                advanceSource(channelAttempt)
             }
         })
         player.setMediaItem(item.build())
@@ -903,13 +1175,17 @@ internal class LiveTv(
         full = value
         fullScreenChanged(value)
         positionVideo()
-        controls.show(value, playing?.name.orEmpty())
+        controls.show(value, playing?.name.orEmpty(),playing?.mediaKind==IptvMediaKind.LIVE)
         if (!value) focusRow()
     }
 
     fun revealControls(event: KeyEvent) = controls.revealForRemote(event)
 
     fun handleBack(): Boolean {
+        if (dialog?.isShowing == true) {
+            dialog?.dismiss()
+            return true
+        }
         if (controls.closePanel()) return true
         if (full) { setFullscreen(false); return true }
         if (resolving?.isActive == true) {
@@ -923,10 +1199,13 @@ internal class LiveTv(
         return true
     }
 
-    fun stop() {
+    fun stop(clearAttempt: Boolean = true, preserveFullscreen: Boolean = false) {
+        pluginPlaybackSession.activate(null)
+        sourceGeneration++
+        if (clearAttempt) channelAttempt = null
         resolving?.cancel()
         resolving = null
-        if (full) setFullscreen(false)
+        if (full && !preserveFullscreen) setFullscreen(false)
         video.player = null
         engine?.release()
         engine = null
@@ -1033,9 +1312,16 @@ internal class LiveTv(
         override fun onBindViewHolder(holder: ChannelRow, position: Int) {
             val row = getItem(position)
             val channel = row.channel
+            val members = LiveChannels.channelMembers(channel)
             holder.number.text = row.number.toString().padStart(2, '0')
             holder.title.text = channel.name
-            holder.detail.text = listOf(channel.source, channel.group).filter(String::isNotBlank).joinToString(" · ")
+            val sources = members.map(LiveChannel::source).filter(String::isNotBlank).distinct()
+            holder.detail.text = listOf(
+                if (members.size > 1) listOf(activity.getString(R.string.live_channel_sources_count, members.size),
+                    sources.joinToString(" / ")).filter(String::isNotBlank).joinToString(" · ")
+                else sources.firstOrNull().orEmpty(),
+                channel.group
+            ).filter(String::isNotBlank).joinToString(" · ")
             holder.star.text = if (row.favourite) "★" else "☆"
             holder.itemView.contentDescription = holder.title.text
             holder.itemView.tag = "live:channel"
@@ -1046,7 +1332,13 @@ internal class LiveTv(
                     showInfo()
                 }
             }
-            holder.itemView.setOnClickListener { chosen = channel; showInfo(); play(channel) }
+            holder.itemView.setOnClickListener {
+                chosen = channel
+                showInfo()
+                val playingMember = LiveChannels.channelMembers(channel).firstOrNull { LiveChannels.sameSource(it, playing) }
+                if (playingMember != null && engine != null) setFullscreen(true)
+                else play(channel)
+            }
             holder.itemView.setOnLongClickListener { chosen = channel; preference(false); true }
             holder.itemView.setOnKeyListener { _, key, event ->
                 when {
@@ -1082,7 +1374,7 @@ internal class LiveTv(
                         val (bytes, _) = UserIptvNetwork.fetchBytes(url, 96 * 1024, client, 7)
                         val bitmap = withContext(Dispatchers.Default) {
                                 if (url.encodedPath.endsWith(".svg", ignoreCase = true))
-                                    return@withContext liveVectorLogo(bytes)
+                                    return@withContext LiveLogos.vectorLogo(bytes)
                                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                                 if (bounds.outWidth !in 1..4096 || bounds.outHeight !in 1..4096) return@withContext null
@@ -1103,29 +1395,4 @@ internal class LiveTv(
         }
     }
 
-    // Publisher logos may use simple paths. This parser never loads links, fonts or scripts.
-    private fun liveVectorLogo(bytes: ByteArray): android.graphics.Bitmap? {
-        if (bytes.size > 24 * 1024) return null
-        val svg = org.jsoup.Jsoup.parse(bytes.toString(Charsets.UTF_8), "", org.jsoup.parser.Parser.xmlParser())
-            .selectFirst("svg") ?: return null
-        val bounds = svg.attr("viewBox").trim().split(Regex("\\s+")).mapNotNull(String::toFloatOrNull)
-        if (bounds.size != 4 || bounds.any { !it.isFinite() } || bounds[2] !in 1f..4096f || bounds[3] !in 1f..4096f) return null
-        val paths = svg.select("path[d][fill]")
-        if (paths.isEmpty() || paths.size > 20) return null
-        val scale = 144 / maxOf(bounds[2], bounds[3])
-        val bitmap = android.graphics.Bitmap.createBitmap((bounds[2] * scale).toInt().coerceAtLeast(1),
-            (bounds[3] * scale).toInt().coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(bitmap)
-        canvas.scale(scale, scale)
-        canvas.translate(-bounds[0], -bounds[1])
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        for (path in paths) {
-            val commands = path.attr("d")
-            val color = path.attr("fill")
-            if (!color.matches(Regex("#[a-fA-F0-9]{6}")) || commands.length > 5000) return null
-            paint.color = Color.parseColor(color)
-            canvas.drawPath(androidx.core.graphics.PathParser.createPathFromPathData(commands) ?: return null, paint)
-        }
-        return bitmap
     }
-}

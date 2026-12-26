@@ -66,6 +66,86 @@ class PilotWorkerTest {
             for(entry in entries.values)assertEquals(1,client.probe(entry.key,payload("ddizi")).getInt("sdk"))
         }
     }
+    fun canliDiziActivationWithExistingSite(expectRollback:Boolean)=runBlocking {
+        val variant=if(expectRollback)"published" else "fixed"
+        val folder=File(context.getExternalFilesDir(null),"canlidizi-boot-$variant")
+        withSet(folder=folder){client->
+            val full=manager.store.snapshot().getJSONObject("packages")
+            assertEquals(setOf("p002","r002","p020","r020"),PluginInventory.modules(full).values.map{it.module.id}.toSet())
+            val previous=JSONObject()
+            for(key in full.keys())if(key.endsWith("002"))previous.put(key,full.getJSONObject(key))
+            manager.store.commit{it.put("packages",previous).put("pending",full).remove("needsBoot");it.remove("recovered")}
+            PackageInstaller(manager).activate()
+            // Reproduce the same pending startup state ModuleRuntime.prepare creates after restart.
+            manager.store.commit{it.remove("needsBoot");it.put("bootPending",true)}
+            ModuleRuntime.register(manager.store.snapshot())
+            assertEquals("p002",Sites.known.first().id)
+            val result=runCatching{client.verifyBoot()}
+            val next=manager.store.snapshot()
+            assertFalse(next.optBoolean("bootPending"))
+            assertEquals(expectRollback,next.optBoolean("recovered"))
+            if(expectRollback){
+                assertTrue(result.exceptionOrNull()?.cause?.message.orEmpty().contains("site kimliği farklı"))
+                assertEquals(listOf("p002"),Sites.all.map{it.id})
+            }else{
+                result.getOrThrow()
+                assertEquals(listOf("p002","p020"),Sites.all.map{it.id})
+                val resolver=full.keys().asSequence().single{it.endsWith("/r020")}
+                assertEquals(1,client.probe(resolver,payload("p002")).getInt("sdk"))
+            }
+            File(context.getExternalFilesDir(null),"canlidizi-boot-$variant.json").writeText(JSONObject()
+                .put("recovered",expectRollback).put("active",JSONArray(Sites.all.map{it.id})).put("bootPending",false).toString())
+        }
+    }
+    fun canliDiziUpgradeAndRollback(fromVersion: String, toVersion: String) = runBlocking {
+        require(Regex("\\d+\\.\\d+\\.\\d+").matches(fromVersion))
+        require(Regex("\\d+\\.\\d+\\.\\d+").matches(toVersion))
+        val folder = File(context.getExternalFilesDir(null), "canlidizi-boot-fixed")
+        withSet(folder = folder) { client ->
+            val updated = manager.store.snapshot().getJSONObject("packages")
+            val installed = JSONObject(updated.toString())
+            val updateKeys = updated.keys().asSequence().filter { it.endsWith("020") }.toList()
+            assertEquals(setOf("p020", "r020"), updateKeys.map { it.substringAfterLast('/') }.toSet())
+            for (key in updateKeys) {
+                val id = key.substringAfterLast('/')
+                val previousFolder = folder.resolve("packages/$id/$fromVersion")
+                val raw = previousFolder.resolve("manifest.json").readBytes()
+                val module = UpdateProtocol.module(raw)
+                val artifact = File(manager.store.directory, "objects/${module.hash}.jar")
+                if (!artifact.exists()) artifact.outputStream().use { stream ->
+                    assertTrue(artifact.setReadOnly())
+                    stream.write(previousFolder.resolve("plugin.jar").readBytes())
+                }
+                installed.getJSONObject(key).put("manifest", raw.toString(Charsets.UTF_8))
+                    .put("signature", previousFolder.resolve("manifest.sig").readText())
+                    .put("artifact", module.hash)
+            }
+
+            suspend fun verifyAfterActivation(expectedVersion: String) {
+                PackageInstaller(manager).activate()
+                manager.store.commit { it.remove("needsBoot"); it.put("bootPending", true) }
+                ModuleRuntime.register(manager.store.snapshot())
+                assertEquals("p002", Sites.known.first().id)
+                client.verifyBoot()
+                val state = manager.store.snapshot()
+                assertFalse(state.optBoolean("bootPending"))
+                assertFalse(state.optBoolean("recovered"))
+                assertEquals(listOf("p002", "p020"), Sites.all.map { it.id })
+                for (key in updateKeys) {
+                    val record = state.getJSONObject("packages").getJSONObject(key)
+                    assertEquals(expectedVersion, UpdateProtocol.module(record.getString("manifest").toByteArray()).version)
+                }
+            }
+
+            manager.store.commit {
+                PackageSets.validate(it, installed, manager.installedCode, android.os.Build.VERSION.SDK_INT)
+                it.put("packages", installed).put("pending", updated).remove("recovered")
+            }
+            verifyAfterActivation(toVersion)
+            PackageInstaller(manager).rollback()
+            verifyAfterActivation(fromVersion)
+        }
+    }
     fun productionPosterSetStartsInTheWorker()=runBlocking {
         val folder=File(context.getExternalFilesDir(null),"poster-release-test")
         withSet(folder=folder){client->

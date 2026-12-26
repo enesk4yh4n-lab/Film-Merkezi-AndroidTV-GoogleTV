@@ -10,7 +10,10 @@ import org.json.*
 import java.util.concurrent.atomic.AtomicLong
 
 class PluginWorkerClient(private val context:Context,private val manager:DistributionManager) {
-    private val ids=AtomicLong()
+    companion object {
+        // The service indexes all callers in one jobs map. Per-client counters collide.
+        private val ids=AtomicLong(SystemClock.elapsedRealtimeNanos())
+    }
     private val binding=Mutex();private val health=Mutex()
     @Volatile private var connected:IBinder?=null
     @Volatile private var pid=0

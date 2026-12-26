@@ -29,6 +29,7 @@
     <string name="classic_sort">Sort: %1$s</string>
     <string name="classic_sort_title">Sort</string>
     <string name="classic_default_order">Default order</string>
+    <string name="classic_recent_order">Recently added · site order</string>
     <string name="classic_newest_order">Year: newest first</string>
     <string name="classic_rating_order">IMDb rating</string>
     <string name="classic_title_order">Title: A–Z</string>
@@ -354,7 +355,12 @@
     <string name="tv_site_no_results">No titles yet</string>
     <string name="tv_site_loading">Loading</string>
     <string name="catalog_site_selection">%1$d installed · %2$d enabled in catalog</string>
-    <string name="catalog_response_summary">%1$d installed · %2$d in this catalog · %3$d completed</string>
+    <string name="catalog_response_summary">Site responses complete · %2$d sites</string>
+    <string name="catalog_site_button">Sites · %1$s</string>
+    <string name="catalog_response_loading">Loading site responses · %3$d/%2$d sites</string>
+    <string name="catalog_content_count">%1$d items</string>
+    <string name="catalog_refresh_label">↻ Refresh</string>
+    <string name="catalog_refresh_busy">Refreshing…</string>
     <string name="catalog_site_disabled">Disabled in catalog</string>
     <string name="catalog_site_outside_selection">Outside the selected scope</string>
     <string name="catalog_site_unsupported">Does not offer this catalog</string>
@@ -414,4 +420,11 @@
     <string name="tv_result_count">%1$d titles</string>
     <string name="tv_partial">%1$d titles · Some sites were unavailable</string>
     <string name="tv_about_description">Film Merkezi for Android TV and Google TV.</string>
+    <string name="classic_filter_local">Local</string>
+    <string name="classic_filter_foreign">Foreign</string>
+    <string name="classic_filter_dubbed">Turkish Dubbed</string>
+    <string name="classic_filter_action">Action</string>
+    <string name="classic_filter_comedy">Comedy</string>
+    <string name="classic_filter_scifi">Sci-Fi</string>
+    <string name="classic_filter_romance">Romance</string>
 </resources>

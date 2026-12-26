@@ -21,9 +21,12 @@ internal data class ApkDownload(
     val total:Long=0,
     val failure:UpdateProblem?=null,
     val restarted:Boolean=false,
+    val highestPercent:Int=0,
 ){
     val running get()=phase in setOf(ApkDownloadPhase.STARTING,ApkDownloadPhase.DOWNLOADING,ApkDownloadPhase.VERIFYING)
-    val percent get()=if(total>0)(100*bytes.coerceIn(0,total)/total).toInt()else 0
+    private fun percentAt(value:Long)=if(total>0)(100L*value.coerceIn(0,total)/total).toInt()else 0
+    val percent get()=maxOf(highestPercent.coerceIn(0,100),percentAt(bytes))
+    fun withProgress(value:Long)=copy(bytes=value,highestPercent=maxOf(percent,percentAt(value)))
 }
 data class RepositoryProbe(val url:String,val raw:ByteArray,val signature:String,val index:UpdateProtocol.Index){val fingerprint get()=UpdateProtocol.fingerprint(index.publicKey)}
 class DistributionManager internal constructor(private val context:Context,val transport:UpdateTransport=UpdateTransport(context),verificationKey:String?=null) {
@@ -134,8 +137,10 @@ class DistributionManager internal constructor(private val context:Context,val t
         if(apkJob?.isCompleted==false)return apkJob
         val release=state.value.release?:return null
         if(readyApk()!=null)return null
-        val bytes=apkRun.value.takeIf{it.code==release.code}?.bytes?:0
-        val initial=ApkDownload(release.code,ApkDownloadPhase.STARTING,bytes,release.size.toLong())
+        val previous=apkRun.value.takeIf{it.code==release.code}
+        val bytes=previous?.bytes?:0
+        val initial=ApkDownload(release.code,ApkDownloadPhase.STARTING,bytes,release.size.toLong(),
+            highestPercent=if(bytes>0)previous?.percent?:0 else 0)
         apkRun.value=initial
         return scope.launch(start=CoroutineStart.ATOMIC){transferApk(release,initial)}.also{apkJob=it}
     }
@@ -200,7 +205,7 @@ class DistributionManager internal constructor(private val context:Context,val t
                 require(Build.VERSION.SDK_INT>=release.minSdk){"Bu Android sürümü yeni APK'yı desteklemiyor"}
                 check(store.directory.isDirectory||store.directory.mkdirs()){"APK indirme klasörü açılamadı"}
                 transport.downloadApkPart(release.url,partial,release.size,restarted={apkRun.update{it.copy(restarted=true)}}){n->
-                    apkRun.update{if(it.running)it.copy(phase=ApkDownloadPhase.DOWNLOADING,bytes=n)else it}
+                    apkRun.update{if(it.running)it.withProgress(n).copy(phase=ApkDownloadPhase.DOWNLOADING)else it}
                 }
                 apkRun.value=initial.copy(phase=ApkDownloadPhase.VERIFYING,bytes=initial.total)
                 try{verifyApk(partial,release)}catch(e:Exception){partial.delete();throw e}
@@ -214,8 +219,9 @@ class DistributionManager internal constructor(private val context:Context,val t
             state.update{it.copy(message=e.message?:"İndirme başarısız",apk=null)}
             outcome=initial.copy(phase=ApkDownloadPhase.FAILED,failure=UpdateProblem.classify(e))
         }finally{
-            apkRun.value=if(outcome.phase==ApkDownloadPhase.READY)outcome
-                else outcome.copy(bytes=partial.length().coerceIn(0,outcome.total))
+            val highest=maxOf(outcome.percent,apkRun.value.takeIf{it.code==release.code}?.percent?:0)
+            apkRun.value=if(outcome.phase==ApkDownloadPhase.READY)outcome.copy(highestPercent=highest)
+                else outcome.copy(bytes=partial.length().coerceIn(0,outcome.total),highestPercent=highest)
         }
     }
     fun repositories():List<JSONObject>{val o=store.snapshot().getJSONObject("repositories");return o.keys().asSequence().map{o.getJSONObject(it)}.toList()}

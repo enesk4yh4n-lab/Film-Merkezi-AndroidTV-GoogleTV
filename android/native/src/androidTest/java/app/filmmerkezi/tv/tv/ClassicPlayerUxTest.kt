@@ -20,6 +20,7 @@ class ClassicPlayerUxTest {
     private lateinit var activity:TvActivity
     private lateinit var fake:Fake
     private var saved=emptyMap<String,Map<String,*>>()
+    private var savedSites=emptyList<SiteSpec>()
     private fun main(block:()->Unit)=ins.runOnMainSync(block)
     private fun waitFor(timeout:Long=20000,test:()->Boolean){val until=SystemClock.elapsedRealtime()+timeout
         while(SystemClock.elapsedRealtime()<until){var yes=false;main{yes=test()};if(yes)return;SystemClock.sleep(80)};error("Classic UX timeout: "+snap())}
@@ -38,11 +39,14 @@ class ClassicPlayerUxTest {
         ins.targetContext.getSharedPreferences("player-preferences",0).edit().clear().commit()
         ins.targetContext.getSharedPreferences("catalog-preferences",0).edit().clear().commit()
         ins.targetContext.getSharedPreferences("interface-preferences",0).edit().putBoolean("configured",true).putString("style","classic").commit()
+        savedSites=Sites.all
+        Sites.installed(Sites.defaults.filter{it.id in setOf("filmcibaba","lovefilmizle")})
         fake=Fake();TvActivity.dataFactoryForTests={fake}
         activity=ins.startActivitySync(Intent(ins.targetContext,TvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))as TvActivity
     }
     @After fun finish(){
         if(::activity.isInitialized)main{activity.finish()};TvActivity.dataFactoryForTests=null
+        Sites.installed(savedSites)
         saved.forEach{(name,values)->val e=ins.targetContext.getSharedPreferences(name,0).edit().clear();values.forEach{(k,v)->when(v){is String->e.putString(k,v);is Boolean->e.putBoolean(k,v);is Int->e.putInt(k,v);is Long->e.putLong(k,v)}};e.commit()}
         ins.waitForIdleSync();SystemClock.sleep(300);if(::fake.isInitialized)fake.close()
     }
@@ -57,12 +61,12 @@ class ClassicPlayerUxTest {
         ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);waitFor{activity.window.decorView.findViewWithTag<View>("search-type:SERIES")?.isSelected==true}
         main{assertEquals(1,fake.searchCalls)}
         main{activity.window.decorView.findViewWithTag<View>("search-type:COLLECTIONS").performClick()}
-        waitFor{activity.window.decorView.findViewWithTag<View>("feed:more")!=null};tile("feed:more")
+        waitFor{activity.window.decorView.findViewWithTag<View>("feed:action")?.isShown==true};tile("feed:action")
         waitFor{texts(activity.window.decorView).contains("Koleksiyonlar (1)")}
         main{assertEquals(2,fake.searchCalls)}
         click(R.id.tv_nav_movies);tile(ContentIdentity.key(fake.movie));waitFor{activity.findViewById<View>(R.id.fm_detail_sites)!=null}
         click(R.id.fm_detail_sites);waitFor{activity.classicOverlayForTest()?.rowKeys()?.size==2};capture("detail-sites")
-        main{assertTrue(activity.classicOverlayForTest()!!.titles().any{it.contains("Filmci")||it.contains("Film")})}
+        main{assertTrue(activity.classicOverlayForTest()!!.titles().any{it.contains(catalogPluginCode(fake.movie.ref.siteId))})}
         ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);waitFor{activity.classicOverlayForTest()==null};main{assertTrue(activity.findViewById<View>(R.id.fm_detail_sites).hasFocus())}
     }
     @Test fun entryExitDecisionsAndDiscardAfterAutosave(){
@@ -310,6 +314,29 @@ class ClassicPlayerUxTest {
             }finally{hint.close()}
         }
     }
+    @Test fun homeAndDiscoverReturnToTheControlAboveTheCards(){
+        fun remote(key:Int){ins.sendKeyDownUpSync(key);ins.waitForIdleSync()}
+        val up=KeyEvent.KEYCODE_DPAD_UP
+        val down=KeyEvent.KEYCODE_DPAD_DOWN
+        val left=KeyEvent.KEYCODE_DPAD_LEFT
+        val right=KeyEvent.KEYCODE_DPAD_RIGHT
+        val content=R.id.tv_content
+        waitFor{activity.window.decorView.findViewWithTag<View>(ContentIdentity.key(fake.movie))!=null}
+        main{assertTrue(activity.findViewById<View>(R.id.classic_recommend).requestFocus())}
+        remote(down);waitFor{activity.findViewById<View>(content).hasFocus()}
+        remote(up);waitFor{activity.currentFocus?.id==R.id.classic_recommend}
+
+        click(R.id.tv_nav_discover)
+        waitFor{activity.window.decorView.findViewWithTag<View>(ContentIdentity.key(fake.movie))!=null}
+        remote(down);waitFor{activity.currentFocus?.tag=="catalog:new"}
+        remote(right);waitFor{activity.currentFocus?.id==R.id.fm_collections}
+        remote(right);waitFor{activity.currentFocus?.id==R.id.classic_filter}
+        remote(left);waitFor{activity.currentFocus?.id==R.id.fm_collections}
+        remote(down);waitFor{activity.findViewById<View>(content).hasFocus()}
+        remote(up);waitFor{activity.currentFocus?.id==R.id.fm_collections}
+        remote(up);waitFor{activity.currentFocus?.id==R.id.tv_nav_discover}
+    }
+
     @Test fun searchRemoteZonesAndLiveUpdatesKeepCardAndViewport(){
         fake.stressUpdates=true
         main{activity.findViewById<EditText>(R.id.tv_query).setText("Deney");activity.findViewById<EditText>(R.id.tv_query).onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)}
@@ -321,6 +348,11 @@ class ClassicPlayerUxTest {
         for(type in listOf("MOVIES","SERIES","COLLECTIONS")){remote(KeyEvent.KEYCODE_DPAD_RIGHT);main{assertEquals("search-type:$type",activity.currentFocus?.tag)}}
         remote(KeyEvent.KEYCODE_DPAD_RIGHT);main{assertEquals(R.id.classic_filter,activity.currentFocus?.id)}
         remote(KeyEvent.KEYCODE_DPAD_RIGHT);main{assertEquals(R.id.classic_sort,activity.currentFocus?.id)}
+        remote(KeyEvent.KEYCODE_DPAD_LEFT);main{assertEquals(R.id.classic_filter,activity.currentFocus?.id)}
+        remote(KeyEvent.KEYCODE_DPAD_LEFT);main{assertEquals("search-type:COLLECTIONS",activity.currentFocus?.tag)}
+        remote(KeyEvent.KEYCODE_DPAD_DOWN)
+        remote(KeyEvent.KEYCODE_DPAD_UP);main{assertEquals("search-type:COLLECTIONS",activity.currentFocus?.tag)}
+        remote(KeyEvent.KEYCODE_DPAD_RIGHT);remote(KeyEvent.KEYCODE_DPAD_RIGHT)
         remote(KeyEvent.KEYCODE_DPAD_UP);main{assertEquals("catalog:responses",activity.currentFocus?.tag)}
         remote(KeyEvent.KEYCODE_DPAD_UP);main{assertEquals(R.id.tv_site_picker,activity.currentFocus?.id)}
         remote(KeyEvent.KEYCODE_DPAD_UP);main{assertEquals(R.id.tv_nav_about,activity.currentFocus?.id)}
@@ -337,7 +369,11 @@ class ClassicPlayerUxTest {
         repeat(2){remote(KeyEvent.KEYCODE_DPAD_UP)};remote(KeyEvent.KEYCODE_DPAD_UP)
         main{assertEquals("search-type:ALL",activity.currentFocus?.tag)}
         remote(KeyEvent.KEYCODE_DPAD_UP);main{assertEquals(R.id.tv_nav_home,activity.currentFocus?.id)}
-        repeat(5){remote(KeyEvent.KEYCODE_DPAD_RIGHT)};main{assertEquals(R.id.tv_nav_history,activity.currentFocus?.id)}
+        for(tab in listOf(R.id.tv_nav_movies,R.id.tv_nav_series,R.id.tv_nav_animation,R.id.tv_nav_drama_short,
+            R.id.tv_nav_discover,R.id.tv_nav_library,R.id.tv_nav_history)){
+            remote(KeyEvent.KEYCODE_DPAD_RIGHT)
+            main{assertEquals(tab,activity.currentFocus?.id)}
+        }
         remote(KeyEvent.KEYCODE_DPAD_RIGHT);main{assertEquals(R.id.tv_site_picker,activity.currentFocus?.id)}
     }
     @Test fun realCollectionHasFiftyMembersAndReachablePages(){

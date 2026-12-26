@@ -1,4 +1,4 @@
-package app.filmmerkezi.tv.core
+﻿package app.filmmerkezi.tv.core
 
 import org.json.JSONObject
 import java.net.URI
@@ -18,7 +18,8 @@ data class Card(
     val imdb: Double? = null, val language: String = "", val originalTitle: String = "",
     val imdbId: String = "", val aliases: List<String> = emptyList(),
     val seriesIdentity:String = "", val episodeNumber:EpisodeNumber?=null,
-    val seriesRef:ContentRef?=null, val workId:String="", val identityEvidence:IdentityEvidence?=null, val genres:List<String> = emptyList(),val yearHint:Int?=null,val sourceSeason:Int?=null,val adultEvidence:AdultEvidence?=null
+    val seriesRef:ContentRef?=null, val workId:String="", val identityEvidence:IdentityEvidence?=null, val genres:List<String> = emptyList(),val yearHint:Int?=null,val sourceSeason:Int?=null,val adultEvidence:AdultEvidence?=null,
+    val productionCountries:List<String> = emptyList(),val catalogCategories:List<String> = emptyList(),val identityCategories:List<String> = emptyList()
 )
 data class Episode(val card: Card, val series: ContentRef, val number: EpisodeNumber, val description: String = "",val alternatives:List<Card> = emptyList())
 data class SeriesEpisodes(val episodes:List<Episode>,val failures:List<SiteFailure> = emptyList(),val unverifiedParts:Int=0,val seasons:List<Int> = episodes.map{it.number.season}.distinct().sorted()){val complete:Boolean get()=failures.isEmpty()}
@@ -81,10 +82,9 @@ object TextKey {
     private val watchSuffix = Regex("\\s+(?:full\\s+(?:hd\\s+)?film(?:\\s+hd)?|full\\s+hd|hd\\s+film|türkçe\\s+dublaj|türkçe\\s+altyazılı)?\\s*izle$", RegexOption.IGNORE_CASE)
 
     fun clean(value: String) = value.replace(whitespace, " ").trim()
-    fun fold(value: String): String = Normalizer.normalize(value.replace('İ', 'i').replace('ı', 'i')
+    fun fold(value: String): String = Normalizer.normalize(value.replace('ı', 'i').replace('İ', 'i')
         .replace('ş', 's').replace('Ş', 's').replace('ğ', 'g').replace('Ğ', 'g'), Normalizer.Form.NFD)
         .replace(combiningMarks, "").lowercase(Locale.ROOT).replace(nonAlphanumeric, " ").trim()
     fun title(value: String): String = clean(value).replace(watchSuffix, "").trim()
     fun hash(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).take(12).joinToString("") { "%02x".format(it.toInt() and 255) }
 }
-

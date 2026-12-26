@@ -20,7 +20,7 @@ object PackageSets {
     }
     /** Provider codes define default order, independently of dependency/install order. */
     fun orderedSites(modules:Collection<UpdateProtocol.Module>) = modules.filter{it.type=="site"}
-        .sortedWith(compareBy<UpdateProtocol.Module>{Regex("^p(\\d{3})$").matchEntire(it.id)?.groupValues?.get(1)?.toIntOrNull()?:Int.MAX_VALUE}.thenBy{it.id})
+        .sortedWith(compareBy<UpdateProtocol.Module>{Regex("^[pc](\\d{3})$").matchEntire(it.id)?.groupValues?.get(1)?.toIntOrNull()?:Int.MAX_VALUE}.thenBy{it.id})
         .map{app.filmmerkezi.tv.core.PluginWire.site(it.site!!)}
     fun activeSites(state:JSONObject,modules:Map<String,UpdateProtocol.Module>):List<app.filmmerkezi.tv.core.SiteSpec> {
         return orderedSites(activeModules(state,modules))

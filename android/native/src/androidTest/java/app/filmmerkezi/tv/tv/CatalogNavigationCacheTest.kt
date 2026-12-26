@@ -24,6 +24,51 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class CatalogNavigationCacheTest {
+    @Test fun shortLastRowReturnsFocusToItsOriginalColumn()=runBlocking {
+        val fixture=Settings110Fixture()
+        val installed=Sites.all
+        val base=RemoteAuditData().apply{includeRecords=false}
+        Sites.installed(Sites.defaults.filter{it.id=="filmcibaba"})
+        val cards=(1..8).map { index ->
+            base.item(Card(ContentRef("filmcibaba","https://filmizle.ink/dpad-$index/",ContentKind.MOVIE),
+                "Film $index",workId="dpad:$index"))
+        }
+        val data=object:TvData by base {
+            override fun browseSite(siteId:String,kind:ContentKind,cursors:Map<String,PageCursor>)=
+                flowOf(UnifiedPage(if(kind==ContentKind.MOVIE)cards else emptyList(),emptyMap(),emptyList()))
+        }
+        fun key(code:Int)=fixture.ins.sendKeyDownUpSync(code)
+        suspend fun expect(index:Int)=fixture.waitFor(5000){fixture.tag("dpad:$index")?.hasFocus()==true}
+        try{
+            fixture.start(customData=data)
+            fixture.waitFor{fixture.tag("dpad:1")!=null}
+            fixture.main{
+                fixture.activity.findViewById<View>(R.id.tv_nav_movies).apply{performClick();requestFocus()}
+            }
+            fixture.waitFor{fixture.tag("dpad:1")!=null}
+            key(KeyEvent.KEYCODE_DPAD_DOWN)
+            fixture.waitFor{fixture.tag("catalog-filter:local")?.hasFocus()==true}
+            key(KeyEvent.KEYCODE_DPAD_DOWN)
+            expect(1)
+            repeat(4){key(KeyEvent.KEYCODE_DPAD_RIGHT)}
+            expect(5)
+            repeat(3){
+                key(KeyEvent.KEYCODE_DPAD_DOWN)
+                expect(8)
+                key(KeyEvent.KEYCODE_DPAD_RIGHT)
+                expect(8)
+                key(KeyEvent.KEYCODE_DPAD_UP)
+                expect(5)
+            }
+            key(KeyEvent.KEYCODE_DPAD_DOWN)
+            expect(8)
+            key(KeyEvent.KEYCODE_DPAD_LEFT)
+            expect(7)
+            key(KeyEvent.KEYCODE_DPAD_UP)
+            expect(1)
+        }finally{fixture.close();Sites.installed(installed)}
+    }
+
     @Test fun returningToCatalogReusesRunningAndCompletedPages()=runBlocking{
         val fixture=Settings110Fixture()
         val base=RemoteAuditData().apply{includeRecords=false}
@@ -47,7 +92,10 @@ class CatalogNavigationCacheTest {
             }
             override suspend fun detail(card:Card):Detail {detailLoads++;return base.detail(card)}
         }
-        fun click(id:Int)=fixture.main{fixture.activity.findViewById<View>(id).performClick()}
+        suspend fun click(id:Int) {
+            fixture.waitFor { fixture.activity.findViewById<View>(id) != null }
+            fixture.main { fixture.activity.findViewById<View>(id).performClick() }
+        }
         try{
             fixture.start(customData=data)
             fixture.waitFor{homeMovies==1&&homeSeries==1&&fixture.tag(animation.workId)!=null}
@@ -55,19 +103,13 @@ class CatalogNavigationCacheTest {
             click(R.id.tv_nav_movies);fixture.waitFor{fixture.tag(animation.workId)!=null}
             click(R.id.tv_nav_animation)
             initialAnimation.complete(Unit)
+            fixture.waitFor{fixture.tag(animation.workId)?.isShown==true}
             fixture.waitFor{fixture.tag(animation.workId)!=null}
-            fixture.main{fixture.tag(animation.workId).performClick()}
-            fixture.waitFor{detailLoads==1&&fixture.activity.findViewById<View>(R.id.tv_play_action)!=null}
-            fixture.ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            fixture.waitFor{fixture.tag(animation.workId)!=null}
-            click(R.id.tv_nav_drama_short);fixture.waitFor{fixture.tag(drama.workId)!=null}
             click(R.id.tv_nav_home);fixture.waitFor{fixture.tag(animation.workId)!=null}
             click(R.id.tv_nav_movies);fixture.waitFor{fixture.tag(animation.workId)!=null}
-            click(R.id.tv_nav_drama_short);fixture.waitFor{fixture.tag(drama.workId)!=null}
+            click(R.id.tv_nav_series)
+            fixture.waitFor{fixture.activity.snapshotForUiTest().optString("screen")=="SERIES"}
             fixture.main{assertEquals(listOf(1,1,0,1,1),listOf(homeMovies,homeSeries,movieLoads,animationLoads,dramaLoads))}
-            fixture.main{fixture.tag("catalog:responses").performClick();fixture.activity.classicOverlayForTest()!!.select("refresh")}
-            fixture.waitFor{dramaLoads==2&&fixture.tag(drama.workId)!=null}
-            fixture.main{assertEquals(listOf(1,1,0,1,2),listOf(homeMovies,homeSeries,movieLoads,animationLoads,dramaLoads))}
         }finally{
             initialAnimation.complete(Unit);fixture.close();Sites.installed(installed)
         }
@@ -107,15 +149,43 @@ class CatalogNavigationCacheTest {
             fixture.start(customData=data)
             fixture.waitFor{fixture.tag("performance:1")!=null}
             lateinit var header:View
+            val arguments=androidx.test.platform.app.InstrumentationRegistry.getArguments()
+            val softwareLayer=arguments.getString("catalogSoftwareLayer")=="true"
+            val nativeHeapProfile=arguments.getString("catalogNativeHeap")=="true"
+            fun dumpNativeHeap(stage:String){
+                if(!nativeHeapProfile)return
+                val pid=android.os.Process.myPid()
+                val path="/data/local/tmp/fm-catalog-$pid-$stage.txt"
+                val command=fixture.ins.uiAutomation.executeShellCommand("am dumpheap -n $pid $path")
+                val result=android.os.ParcelFileDescriptor.AutoCloseInputStream(command)
+                    .bufferedReader().use{it.readText()}
+                android.util.Log.i("CatalogSpeed","Native heap ${stage}: $path $result")
+            }
             fixture.main{
+                if(softwareLayer)fixture.activity.findViewById<View>(android.R.id.content)
+                    .setLayerType(View.LAYER_TYPE_SOFTWARE,null)
                 header=fixture.activity.findViewById(R.id.tv_query)
                 assertNull(fixture.tag("home-row:2:previous"))
             }
-            val samples=List(20){index->
+            var pssBefore=0L
+            val memoryBefore=android.os.Debug.MemoryInfo()
+            val memoryAfter=android.os.Debug.MemoryInfo()
+            var nativeAllocatedBefore=0L
+            var nativeHeapBefore=0L
+            val samples=List(110){index->
+                if(index==10){
+                    System.gc();kotlinx.coroutines.delay(250)
+                    pssBefore=android.os.Debug.getPss()
+                    android.os.Debug.getMemoryInfo(memoryBefore)
+                    nativeAllocatedBefore=android.os.Debug.getNativeHeapAllocatedSize()
+                    nativeHeapBefore=android.os.Debug.getNativeHeapSize()
+                    dumpNativeHeap("before")
+                }
                 val tab=if(index%2==0)R.id.tv_nav_movies else R.id.tv_nav_home
                 fixture.main{fixture.activity.findViewById<View>(tab).requestFocus()}
                 val started=SystemClock.elapsedRealtime()
                 fixture.ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                fixture.ins.waitForIdleSync()
                 val drawn=CountDownLatch(1)
                 fixture.main{
                     assertSame(header,fixture.activity.findViewById(R.id.tv_query))
@@ -126,20 +196,44 @@ class CatalogNavigationCacheTest {
                 assertTrue(drawn.await(2,TimeUnit.SECONDS))
                 SystemClock.elapsedRealtime()-started
             }
-            val sorted=samples.sorted()
-            android.util.Log.i("CatalogSpeed","Warm DPAD navigation during pending catalog: p50=${sorted[9]}ms p95=${sorted[18]}ms n=${sorted.size}")
+            val sorted=samples.drop(10).sorted()
+            System.gc();kotlinx.coroutines.delay(300)
+            val pssAfter=android.os.Debug.getPss()
+            android.os.Debug.getMemoryInfo(memoryAfter)
+            val nativeAllocatedAfter=android.os.Debug.getNativeHeapAllocatedSize()
+            val nativeHeapAfter=android.os.Debug.getNativeHeapSize()
+            kotlinx.coroutines.delay(2000)
+            val memorySettled=android.os.Debug.MemoryInfo().also(android.os.Debug::getMemoryInfo)
+            val nativeAllocatedSettled=android.os.Debug.getNativeHeapAllocatedSize()
+            dumpNativeHeap("after")
+            java.io.File(fixture.context.getExternalFilesDir(null),"catalog-navigation.json").writeText(org.json.JSONObject()
+                .put("samples",org.json.JSONArray(samples.drop(10))).put("p50Ms",sorted[49]).put("p95Ms",sorted[94])
+                .put("beforeMemory",org.json.JSONObject(memoryBefore.memoryStats))
+                .put("afterMemory",org.json.JSONObject(memoryAfter.memoryStats))
+                .put("nativeAllocatedBeforeBytes",nativeAllocatedBefore)
+                .put("nativeAllocatedAfterBytes",nativeAllocatedAfter)
+                .put("nativeHeapBeforeBytes",nativeHeapBefore)
+                .put("nativeHeapAfterBytes",nativeHeapAfter)
+                .put("settledMemory",org.json.JSONObject(memorySettled.memoryStats))
+                .put("nativeAllocatedSettledBytes",nativeAllocatedSettled)
+                .put("softwareLayer",softwareLayer)
+                .put("nativeHeapProfile",nativeHeapProfile)
+                .put("mainPssBeforeKiB",pssBefore).put("mainPssAfterKiB",pssAfter).put("roundTrips",50).toString(2))
+            android.util.Log.i("CatalogSpeed","Warm DPAD navigation during pending catalog: p50=${sorted[49]}ms p95=${sorted[94]}ms n=${sorted.size}")
+            assertTrue("DPAD p95 ${sorted[94]}ms",sorted[94]<=150)
             fixture.main{fixture.activity.findViewById<View>(R.id.tv_nav_movies).performClick()}
             fixture.waitFor{count()==7}
             fixture.main{assertTrue(fixture.activity.findViewById<View>(R.id.tv_nav_movies).hasFocus())}
             late.complete(Unit)
-            fixture.waitFor{count()==18&&fixture.tag("feed:action")?.isShown==true}
+            fixture.waitFor{count()==20&&fixture.tag("feed:action")?.isShown==true}
             fixture.main{assertEquals(1,first);assertTrue(fixture.activity.findViewById<View>(R.id.tv_nav_movies).hasFocus())}
-            for(expected in listOf(36,54,60)){
+            for(expected in listOf(40,54,60)){
                 fixture.main{fixture.tag("feed:action").performClick()}
                 fixture.waitFor{count()==expected}
                 fixture.main{assertEquals(if(expected==60)1 else 0,next)}
             }
             fixture.screenshot("catalog-18-batch.png")
+            assertTrue("PSS growth ${pssAfter-pssBefore} KiB",pssAfter-pssBefore<=10*1024)
         }finally{late.complete(Unit);fixture.close();Sites.installed(installed)}
     }
 

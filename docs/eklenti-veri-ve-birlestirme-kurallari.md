@@ -12,6 +12,15 @@ Bu kurallar çekirdek ve P002–P005 eklenti geliştirmelerine uygulanır. Bir a
 4. **Koleksiyonların ayrılması:** Öneri filmler, Marvel filmleri, film serileri ve izleme listeleri koleksiyon olarak sunulur. Film oynatma akışına sokulmaz; kendi üyelerini ve makaledeki sırayı açar. Yılı olmayan üye de listelenir; yıl kullanıcıya 0 diye gösterilmez ve bilinmeyen yıl otomatik eser eşleştirme kanıtı olmaz. Eski `CollectionEntry` DEX ABI'sini korumak için iç modeldeki bilinmiyor işareti 0'dır; yeni JSON'da null taşınır, arayüzde yıl gösterilmez. Bu, Card.year için 0 kullanılmasına izin vermez.
 5. **Ayırt edici bilgiler:** Sitede bulunan IMDb kimliği, özgün/alternatif ad, yapım yılı, içerik türü, tür etiketleri ve diğer metadata alınır. IMDb puanı filtre/sıralama ve gösterimde kullanılabilir; IMDb kimliğiyle karıştırılıp tek başına birleştirme kanıtı yapılmaz. Yeni model desteği gereken alanlar uygulanmış gibi raporlanmaz.
 
+### Canlı yayın
+
+- Eklenti hazırlanırken sitenin kendi canlı yayın sayfaları ve yayın akışı incelenir. Android oynatıcıda ilk görüntüsü ve en az 15 saniye ilerlemesi doğrulanan yayınlar mevcut P koduyla **CANLI** bölümüne eklenir.
+- Yayıncıda bulunan kanal adı, kararlı kanal kimliği, kategori, yayın veya etkinlik türü, logo, program adı, başlangıç ve bitiş saati, saat dilimi, açıklama ve sonraki program bilgileri alınır. Kaynağın sunduğu dil, altyazı ve kalite bilgileri oynatıcıda kullanılabilecek şekilde korunur. Eksik alan boş bırakılır. Maç türü kaynağın açık sınıflandırmasına dayanır.
+- Önce resmî kanal logosu, kanal logosu yayımlanmıyorsa sitenin resmî simgesi kullanılır. Logo imzalı görsel izniyle yüklenir. Görsel yüklenemezse uygulama simgesi gösterilir.
+- Adres ve imza süreleri geçici veri olarak ele alınır. Güncel akış gerektiğinde kanal seçilirken çözümlenir. Yayın takvimi güncel kaynaktan okunur ve program saatleri cihazın saat dilimine çevrilir. Rehber hatasında kanal oynatılmaya devam eder.
+- Yayıncı aynı kanal için alternatif bir resmî akış sunuyorsa ilk görüntü ve en az 15 saniye ilerleme her akışta ayrı doğrulanır. Doğrulanan alternatif aynı kanalın yedek kaynağı olarak eklenir. Ana akış açılamadığında yedek akış aynı kanal üzerinden denenir. Her akışın çözümleme, ilk görüntü ve ilerleme sonucu kaynak takibine ayrı kaydedilir.
+- Tarayıcı sayfası, tanıtım, yayın dışı akış veya uygulama içinde doğrulanmamış akış CANLI kanal listesine eklenmez. Sonuçlar kaynak takibinde ayrı gösterilir.
+
 ## 1. Zorunluluk ne demektir?
 
 - Her kartta geçerli kaynak site kimliği, içerik sayfası, içerik türü ve ad bulunur. Bu temel bilgiler okunamıyorsa bozuk bir kart başarılı sonuç gibi döndürülmez.

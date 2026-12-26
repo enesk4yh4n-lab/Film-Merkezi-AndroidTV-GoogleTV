@@ -9,7 +9,7 @@ import android.widget.LinearLayout
 import app.filmmerkezi.tv.R
 
 internal object SupportQr {
-    private const val address = "buymeacoffee.com/enesk4yh4n"
+    private const val address = "buymeacoffee.com/destekfilmmerkezi"
 
     fun dialog(activity: Activity) = ClassicDialog.Builder(activity)
         .header(content(activity, standalone = true), compact = true)

@@ -1,0 +1,16 @@
+<resources>
+    <string name="iptv_phone_add">Telefondan ekle</string>
+    <string name="iptv_phone_title">Telefondan liste ekle</string>
+    <string name="iptv_phone_start">Eşleştirme kodu oluşturuluyor…</string>
+    <string name="iptv_phone_info">QR kodu okutun veya adrese girip kodu yazın. Liste, TV’de onayınızdan sonra eklenecek.</string>
+    <string name="iptv_phone_wait">Telefon bekleniyor · %1$s</string>
+    <string name="iptv_phone_offer">Bu liste eklensin mi?</string>
+    <string name="iptv_phone_accept">Ekle</string>
+    <string name="iptv_phone_retry">Yeni kod oluştur</string>
+    <string name="iptv_phone_busy">Liste ekleniyor…</string>
+    <string name="iptv_phone_success">Liste eklendi.</string>
+    <string name="iptv_phone_expired">Kodun süresi doldu. Yeni kod oluşturun.</string>
+    <string name="iptv_phone_rate">Çok fazla deneme yapıldı. Bir dakika sonra tekrar deneyin.</string>
+    <string name="iptv_phone_format">Gönderilen liste okunamadı. Telefonda adresi veya dosyayı kontrol edin.</string>
+    <string name="iptv_phone_network">Eşleştirme servisine ulaşılamadı. Tekrar deneyin.</string>
+</resources>

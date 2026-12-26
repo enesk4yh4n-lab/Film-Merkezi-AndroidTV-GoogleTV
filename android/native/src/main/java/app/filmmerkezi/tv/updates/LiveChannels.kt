@@ -5,18 +5,80 @@ import java.io.File
 import java.util.zip.ZipFile
 import org.json.JSONObject
 
+internal enum class IptvMediaKind { LIVE, VOD, SERIES }
 internal data class LiveChannel(
     val id:String,val name:String,val group:String,val url:String,val web:Boolean,val repository:String="",
     val tvgId:String="",val logo:String="",val event:Boolean=false,val listId:String="",val source:String="",
     val sitePackage:Boolean=false,val playlistPage:String="",
     val guidePage:String="",val guideFormat:String="",val liveSiteId:String="",val publicOnly:Boolean=false,
-    val xtreamOrigin:String=""
+    val xtreamOrigin:String="",val variants:List<LiveChannel> = emptyList(), val mediaKind:IptvMediaKind=IptvMediaKind.LIVE,
+    val xtreamSeriesId:String="",val requestHeaders:Map<String,String> = emptyMap()
 )
 
 internal object LiveChannels {
     private const val maxBytes=512*1024
     private val attribute=Regex("([\\w-]+)=\"([^\"]*)\"")
     private val media=Regex("\\.(m3u8|mpd|mp4|ts)$",RegexOption.IGNORE_CASE)
+    private val qualityToken=Regex("""(?:[248]k|[0-9]{3,4}p(?:[0-9]{2})?|full[ -]*hd|fhd|uhd|qhd|hd|sd)""",RegexOption.IGNORE_CASE)
+    private val qualitySuffix=Regex("""(?:^|[\s._-]+)(${qualityToken.pattern})$""",RegexOption.IGNORE_CASE)
+    private val bracketQuality=Regex("""[\[(]\s*(${qualityToken.pattern})\s*[\])]""",RegexOption.IGNORE_CASE)
+
+    fun cleanChannelName(value:String):String {
+        var name=value.replace(Regex("""\[(?:geo-blocked|not 24/7)\]""",RegexOption.IGNORE_CASE)," ")
+            .replace(bracketQuality," ").trim()
+        while(true) {
+            val cleaned=qualitySuffix.replace(name,"").replace(Regex("""[\s._-]+$"""),"").trim()
+            if(cleaned==name) break
+            name=cleaned
+        }
+        return name.replace(Regex("""\s+""")," ").ifBlank { value.trim() }
+    }
+
+    fun channelNameKey(name: String): String = cleanChannelName(name)
+        .replace('İ', 'i').lowercase(java.util.Locale.ROOT).replace("\u0307", "").replace('ı', 'i')
+
+    fun groupChannels(channels:List<LiveChannel>):List<LiveChannel> {
+        val groups=linkedMapOf<String,MutableList<LiveChannel>>()
+        val ordered=mutableListOf<Pair<String?,LiveChannel>>()
+        channels.forEach { channel ->
+            if(channel.event || channel.mediaKind != IptvMediaKind.LIVE) {
+                ordered+=null to channel
+            } else {
+                val key=channelNameKey(channel.name)
+                if(key.isBlank()) ordered+=null to channel
+                else {
+                    if(key !in groups) {
+                        groups[key]=mutableListOf(channel)
+                        ordered+=key to channel
+                    } else groups.getValue(key).add(channel)
+                }
+            }
+        }
+        return ordered.map { (key,original) ->
+            if(key==null) original else {
+                val distinct=groups.getValue(key).distinctBy(::sourceKey)
+                val primary=distinct.first()
+                val id=UpdateProtocol.sha(("live:"+key).toByteArray())
+                primary.copy(id=id,name=cleanChannelName(primary.name),variants=distinct)
+            }
+        }
+    }
+
+    fun sourceKey(channel: LiveChannel): String =
+        listOf(channel.repository, channel.listId, channel.id).joinToString("\u0000")
+
+    fun channelMembers(channel: LiveChannel) = channel.variants.ifEmpty { listOf(channel) }
+
+    fun channelKey(channel: LiveChannel) =
+        if (channel.event) "event:${sourceKey(channel)}" else if(channel.mediaKind != IptvMediaKind.LIVE) "${channel.mediaKind}:${sourceKey(channel)}" else channelNameKey(channel.name)
+
+    fun sameSource(channel: LiveChannel, other: LiveChannel?) =
+        other != null && sourceKey(channel) == sourceKey(other)
+
+    fun preferenceKey(channel: LiveChannel) = UpdateProtocol.sha(channelKey(channel).toByteArray())
+
+    fun sourceFingerprint(channel: LiveChannel) = UpdateProtocol.sha(sourceKey(channel).toByteArray())
+
     fun address(raw:String)=raw.takeIf{it.length<=4096}?.toHttpUrlOrNull()?.takeIf{
         it.scheme=="https"&&it.port==443&&it.username.isEmpty()&&it.password.isEmpty()&&it.fragment==null
     }

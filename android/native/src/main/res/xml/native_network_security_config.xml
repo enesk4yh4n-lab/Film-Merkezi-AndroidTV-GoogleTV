@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Scoped to opted-in Xtream requests by the app's network clients. -->
+    <!-- Scoped to user-supplied IPTV HTTP addresses by the app's network clients. -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />

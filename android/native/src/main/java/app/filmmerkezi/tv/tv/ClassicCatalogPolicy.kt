@@ -1,9 +1,9 @@
-package app.filmmerkezi.tv.tv
+﻿package app.filmmerkezi.tv.tv
 
 import app.filmmerkezi.tv.core.*
 
 enum class ClassicSort { DEFAULT,NEWEST,RATING,TITLE }
-data class ClassicFilter(val yearFrom:Int=0,val minimumRating:Double=0.0,val language:String="",val genre:String="")
+data class ClassicFilter(val yearFrom:Int=0,val minimumRating:Double=0.0,val language:String="",val genre:String="",val origin:CatalogOrigin?=null)
 object ClassicCatalogPolicy {
     private val defaultFilter=ClassicFilter()
     fun apply(items:List<UnifiedItem>,filter:ClassicFilter,sort:ClassicSort):List<UnifiedItem>{
@@ -11,7 +11,8 @@ object ClassicCatalogPolicy {
             (filter.yearFrom==0||c.year==filter.yearFrom)&&
                 (filter.minimumRating==0.0||(c.imdb?:0.0)>=filter.minimumRating)&&
                 (filter.language.isBlank()||TextKey.fold(c.language).contains(filter.language))&&
-                (filter.genre.isBlank()||c.genres.any{GenreKey.key(it)==GenreKey.key(filter.genre)})
+                (filter.genre.isBlank()||c.genres.any{GenreKey.key(it)==GenreKey.key(filter.genre)})&&
+                (filter.origin==null||CatalogOriginPolicy.matches(c,filter.origin))
         }}
         return when(sort){ClassicSort.DEFAULT->filtered;ClassicSort.NEWEST->filtered.sortedByDescending{it.card.year?:0}
             ClassicSort.RATING->filtered.sortedByDescending{it.card.imdb?:0.0};ClassicSort.TITLE->filtered.sortedBy{TextKey.fold(it.card.title)}}

@@ -7,6 +7,70 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class LiveChannelsTest {
+    @Test fun liveChannelsMergeOnlyQualitySuffixesAndKeepOriginalSources() {
+        fun channel(id: String, name: String, source: String = id, event: Boolean = false) =
+            LiveChannel(id, name, "TV", "https://media.example.com/$id.m3u8", false,
+                source = source, event = event)
+
+        val original = listOf(
+            channel("main", "TRT 1"),
+            channel("hd", "TRT 1 HD", "M3U"),
+            channel("full", "TRT 1 (1080p)", "Xtream"),
+            channel("match-a", "TRT Spor HD", event = true),
+            channel("match-b", "TRT Spor", event = true),
+            channel("one", "Bein Sports 1"),
+            channel("two", "Bein Sports 2"),
+            channel("plus", "S Sport Plus 1"),
+            channel("plain", "S Sport 1")
+        )
+        val originalNames = original.map { it.name }
+        val merged = LiveChannels.groupChannels(original)
+
+        val trt = merged.single { it.name == "TRT 1" }
+        assertEquals(listOf("TRT 1", "TRT 1 HD", "TRT 1 (1080p)"), trt.variants.map { it.name })
+        assertEquals(setOf("main", "hd", "full"), trt.variants.map { it.id }.toSet())
+        assertEquals(2, merged.count { it.event })
+        assertEquals(merged.size, merged.map { it.id }.toSet().size)
+        assertEquals(4, merged.count { it.name.startsWith("Bein Sports") || it.name.startsWith("S Sport") })
+        assertEquals(originalNames, original.map { it.name })
+    }
+
+    @Test fun liveChannelGroupIdentityIsStableAndDistinctiveTokensRemain() {
+        fun channel(id: String, name: String) =
+            LiveChannel(id, name, "", "https://media.example.com/$id.m3u8", false)
+
+        val first = LiveChannels.groupChannels(listOf(channel("one", "BEIN SPORTS 1")))
+        val refreshed = LiveChannels.groupChannels(listOf(
+            channel("two", "Bein Sports 2 HD"), channel("one", "BEIN SPORTS 1 FHD")
+        ))
+        assertEquals(first.single().id, refreshed.single { it.name == "BEIN SPORTS 1" }.id)
+        assertEquals("TRT Spor Yildiz", LiveChannels.cleanChannelName("TRT Spor Yildiz"))
+        assertEquals("Star TV +1", LiveChannels.cleanChannelName("Star TV +1"))
+        assertEquals("TRT 1", LiveChannels.cleanChannelName("TRT 1 (1440p) [Geo-blocked]"))
+        assertEquals("Kanal", LiveChannels.cleanChannelName("Kanal 4K"))
+        assertEquals(2, LiveChannels.groupChannels(listOf(
+            channel("trt1", "TRT1"), channel("trt-space", "TRT 1")
+        )).size)
+        assertEquals(
+            4,
+            LiveChannels.groupChannels(listOf(
+                channel("plus", "Kanal +1"),
+                channel("space", "Kanal 1"),
+                channel("accent", "Kanal Çağrı"),
+                channel("ascii", "Kanal Cagri")
+            )).size
+        )
+    }
+
+    @Test fun liveManifestReadAcceptsOneMiBAndRejectsLargerBodies() {
+        val limit = UserIptvNetwork.liveManifestLimit
+        assertEquals(1024 * 1024, limit)
+        assertEquals(limit, UserIptvNetwork.read(ByteArray(limit).inputStream(), limit).size)
+        assertTrue(runCatching {
+            UserIptvNetwork.read(ByteArray(limit + 1).inputStream(), limit)
+        }.exceptionOrNull() is java.io.IOException)
+    }
+
     @Test fun m3uAcceptsThreeMiBAndRejectsLargerBodies() {
         val prefix = "#EXTM3U\n#"
         val tail = "\n#EXTINF:-1,Kanal\nhttps://media.example.com/channel.m3u8\n"

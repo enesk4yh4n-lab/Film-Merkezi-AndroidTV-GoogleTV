@@ -58,39 +58,57 @@ internal object ClassicUi {
         val version=c.packageManager.getPackageInfo(c.packageName,0).versionName.orEmpty()
         put(text(c,"v"+version,9f,gold),174f,22f,70f,12f)
         put(text(c,c.getString(R.string.classic_tagline),7.5f,muted).apply{letterSpacing=0.18f},78f,37f,160f,12f)
+        val searchGroup=FrameLayout(c).apply{background=ClassicUi.shape(c,0xFF1A2435.toInt(),5f,0xFF4A5464.toInt())}
+        put(searchGroup,280f,17f,400f,33f)
         val input=EditText(c).apply{id=R.id.tv_query;isSingleLine=true;hint=c.getString(R.string.classic_search_hint)
             setTextColor(ClassicUi.foreground);setHintTextColor(0xFF9DA8B9.toInt());includeFontPadding=false
             setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,13f).toFloat());setPadding(u(c,14f),0,u(c,8f),0)
-            background=focus(c);imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            background=ClassicUi.shape(c,Color.TRANSPARENT,4f);imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             setOnEditorActionListener{_,action,event->if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH||event?.keyCode==KeyEvent.KEYCODE_ENTER){search(text.toString());true}else false}
             setOnKeyListener{_,key,event->if(key==KeyEvent.KEYCODE_DPAD_DOWN&&event.action==KeyEvent.ACTION_DOWN){down();true}else false}
         }
-        put(input,250f,12f,325f,34f)
-        put(button(c,c.getString(R.string.tv_search),R.id.tv_search_submit){search(input.text.toString())},575f,12f,50f,34f)
-        put(button(c,"×",R.id.classic_search_clear){input.setText("");input.requestFocus()}.apply{setPadding(0,0,0,0)},625f,12f,30f,34f)
-        put(button(c,"↺",R.id.classic_search_recent){recent()}.apply{setPadding(0,0,0,0)},655f,12f,30f,34f)
-        put(button(c,c.getString(R.string.classic_options),R.id.tv_nav_about){options()}.apply{setPadding(u(c,4f),0,u(c,4f),0)},846f,14f,78f,26f)
-        put(button(c,c.getString(R.string.support_action),R.id.tv_support){support()}.apply{setPadding(0,0,0,0)},749f,14f,90f,26f)
-        put(button(c,c.getString(R.string.classic_site_name,siteName),R.id.tv_site_picker){sites()}.apply{
-            setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,8f).toFloat());setPadding(0,0,0,0)
-        },841f,45f,92f,20f)
+        searchGroup.addView(input,FrameLayout.LayoutParams(u(c,296f),-1))
+        searchGroup.addView(button(c,c.getString(R.string.tv_search),R.id.tv_search_submit){search(input.text.toString())}.apply{
+            setPadding(0,0,0,0);background=ClassicUi.focus(c)
+        },FrameLayout.LayoutParams(u(c,52f),-1,Gravity.RIGHT).apply{rightMargin=u(c,52f)})
+        searchGroup.addView(button(c,"×",R.id.classic_search_clear){input.setText("");input.requestFocus()}.apply{
+            setPadding(0,0,0,0);setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,14f).toFloat())
+        },FrameLayout.LayoutParams(u(c,26f),-1,Gravity.RIGHT).apply{rightMargin=u(c,26f)})
+        searchGroup.addView(button(c,"↺",R.id.classic_search_recent){recent()}.apply{
+            setPadding(0,0,0,0);setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,14f).toFloat())
+        },FrameLayout.LayoutParams(u(c,26f),-1,Gravity.RIGHT))
+        put(button(c,c.getString(R.string.support_action),R.id.tv_support){support()}.apply{
+            setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,10.5f).toFloat());setPadding(u(c,7f),0,u(c,7f),0)
+        },776f,14f,62f,24f)
+        put(button(c,c.getString(R.string.classic_options),R.id.tv_nav_about){options()}.apply{
+            setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,11f).toFloat());setPadding(u(c,11f),0,u(c,11f),0)
+        },844f,25f,80f,25f)
         val tabs=listOf(Triple(TvScreen.LIVE_TV,R.string.live_heading,R.id.tv_nav_live_tv),
             Triple(TvScreen.HOME,R.string.tv_home,R.id.tv_nav_home),Triple(TvScreen.MOVIES,R.string.tv_movies,R.id.tv_nav_movies),
             Triple(TvScreen.SERIES,R.string.tv_series,R.id.tv_nav_series),Triple(TvScreen.ANIMATION,R.string.catalog_animation,R.id.tv_nav_animation),
-            Triple(TvScreen.DRAMA_SHORT,R.string.catalog_drama_short,R.id.tv_nav_drama_short),Triple(TvScreen.DISCOVER,R.string.classic_discover,R.id.tv_nav_discover),
+            Triple(TvScreen.DISCOVER,R.string.fm_collections,R.id.tv_nav_discover),
             Triple(TvScreen.LIBRARY,R.string.tv_my_list,R.id.tv_nav_library),Triple(TvScreen.HISTORY,R.string.tv_history,R.id.tv_nav_history))
         val navigation=linkedMapOf<TvScreen,Button>();val indicators=linkedMapOf<TvScreen,View>();var x=36f
+        fun navButton(label:String,id:Int,flat:Boolean=true,action:()->Unit)=button(c,label,id,flat=flat,action=action).apply{
+            setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,12.5f).toFloat())
+            setPadding(u(c,8f),0,u(c,8f),0)
+            setOnKeyListener{_,key,event->if(event.action==KeyEvent.ACTION_DOWN&&key==KeyEvent.KEYCODE_DPAD_DOWN){down();true}else false}
+        }
+        put(navButton(c.getString(R.string.catalog_site_button,siteName),R.id.tv_site_picker,flat=false){sites()}.apply{
+            tag="site-picker"
+            setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,10.5f*fontScale(c)).toFloat())
+        },778f,57f,146f,24f)
         for((s,title,id)in tabs){if(!allowed(s))continue
-            val b=button(c,c.getString(title),id,flat=true){navigate(s)}.apply{
-                setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,13.5f).toFloat())
-                setPadding(u(c,8f),0,u(c,8f),0)
-                setOnKeyListener{_,key,event->if(event.action==KeyEvent.ACTION_DOWN&&key==KeyEvent.KEYCODE_DPAD_DOWN){down();true}else false}
+            val label=c.getString(title)
+            val b=navButton(label,id){navigate(s)}
+            val width=when(s){
+                TvScreen.LIVE_TV->56f;TvScreen.HOME->92f;TvScreen.MOVIES->76f;TvScreen.SERIES->72f
+                TvScreen.ANIMATION->132f;TvScreen.DISCOVER->108f;TvScreen.LIBRARY->72f;TvScreen.HISTORY->78f;else->72f
             }
-            val width=when(s){TvScreen.HOME->86f;TvScreen.ANIMATION->132f;TvScreen.DRAMA_SHORT->100f;else->64f}
             put(b,x,54f,width,32f);navigation[s]=b
             val indicator=View(c).apply{setBackgroundColor(gold);visibility=View.INVISIBLE}
             put(indicator,x,83f,width,1.5f);indicators[s]=indicator
-            x+=width+11f
+            x+=width+6f
         }
         put(View(c).apply{setBackgroundColor(0xFF263040.toInt())},0f,87f,960f,0.5f)
         return Shell(root,input,navigation,indicators)

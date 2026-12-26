@@ -21,7 +21,9 @@ internal class LivePlayerControls(
     private val activity: Activity,
     private val view: PlayerView,
     private val reload: () -> Unit,
-    private val back: () -> Unit
+    private val back: () -> Unit,
+    private val trackChoice: (Int,Boolean) -> Unit = {_,_->},
+    private val automaticText:()->Boolean = {true}
 ) {
     private var full = false
     private var panel: ClassicOverlay? = null
@@ -36,7 +38,7 @@ internal class LivePlayerControls(
     private val separator = (position.parent as ViewGroup).getChildAt((position.parent as ViewGroup).indexOfChild(position) + 1)
 
     init {
-        listOf(R.id.fm_player_previous, R.id.fm_player_next, R.id.fm_player_sources, R.id.fm_player_subtitles)
+        listOf(R.id.fm_player_previous, R.id.fm_player_next, R.id.fm_player_sources)
             .forEach { node(it).visibility = View.GONE }
         node(R.id.fm_player_settings).let {
             (it as ImageButton).setImageResource(android.R.drawable.ic_popup_sync)
@@ -50,6 +52,7 @@ internal class LivePlayerControls(
         }
         node(R.id.fm_player_audio).setOnClickListener { tracks(C.TRACK_TYPE_AUDIO, R.string.tv_player_audio, it) }
         node(R.id.fm_player_quality).setOnClickListener { tracks(C.TRACK_TYPE_VIDEO, R.string.tv_player_quality, it) }
+        node(R.id.fm_player_subtitles).setOnClickListener { tracks(C.TRACK_TYPE_TEXT, R.string.tv_player_subtitles, it) }
         rewind.setOnClickListener { seek(-1) }
         forward.setOnClickListener { seek(1) }
         view.controllerAutoShow = false
@@ -65,7 +68,7 @@ internal class LivePlayerControls(
         player.seekTo((player.currentPosition + direction * step).coerceIn(0, player.duration))
     }
 
-    fun show(fullscreen: Boolean, channel: String) {
+    fun show(fullscreen: Boolean, channel: String, live:Boolean=true) {
         full = fullscreen
         if (!full) {
             panel?.close()
@@ -76,7 +79,9 @@ internal class LivePlayerControls(
             view.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             return
         }
-        title.text = activity.getString(R.string.live_player_title, channel)
+        title.text = if(live)activity.getString(R.string.live_player_title, channel)else channel
+        listOf(R.id.fm_player_previous, R.id.fm_player_next, R.id.fm_player_sources)
+            .forEach { node(it).visibility = View.GONE }
         view.isFocusable = true
         view.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         view.useController = true
@@ -143,8 +148,10 @@ internal class LivePlayerControls(
             if (full) view.showController()
         }
         val parameters = player.trackSelectionParameters
-        val automatic = parameters.overrides.values.none { it.type == type }
+        val automatic = if(type==C.TRACK_TYPE_TEXT)automaticText()else parameters.overrides.values.none { it.type == type }
         val rows = listOf(ClassicRow("auto", activity.getString(R.string.tv_player_auto), selected = automatic)) +
+            (if(type==C.TRACK_TYPE_TEXT)listOf(ClassicRow("off",activity.getString(R.string.tv_player_off),
+                selected=!automatic&&type in parameters.disabledTrackTypes))else emptyList()) +
             choices.mapIndexed { i, track ->
                 ClassicRow(i.toString(), track.title, selected = !automatic &&
                     parameters.overrides[track.group.mediaTrackGroup]?.trackIndices?.contains(track.index) == true)
@@ -153,11 +160,20 @@ internal class LivePlayerControls(
             if (view.player === player) {
                 val pick = key.toIntOrNull()?.let(choices::getOrNull)
                 val update = player.trackSelectionParameters.buildUpon().clearOverridesOfType(type)
+                if(type==C.TRACK_TYPE_TEXT)update.setTrackTypeDisabled(type,key=="off")
+                if(type==C.TRACK_TYPE_VIDEO){
+                    val defaults=preferences.value.player
+                    update.setMaxVideoSize(Int.MAX_VALUE,if(key=="auto")defaults.autoMaxHeight.takeIf{it>0}?:Int.MAX_VALUE else Int.MAX_VALUE)
+                    update.setMaxVideoFrameRate(if(key=="auto")defaults.autoMaxFps.takeIf{it>0}?:Int.MAX_VALUE else Int.MAX_VALUE)
+                }
                 val validPick = pick?.takeIf { track -> player.currentTracks.groups.any {
                     it.mediaTrackGroup == track.group.mediaTrackGroup && it.isTrackSupported(track.index)
                 } }
                 if (validPick != null) update.addOverride(TrackSelectionOverride(validPick.group.mediaTrackGroup, validPick.index))
-                if (key == "auto" || validPick != null) player.trackSelectionParameters = update.build()
+                if (key == "auto" || key=="off" || validPick != null) {
+                    trackChoice(type,key=="auto")
+                    player.trackSelectionParameters = update.build()
+                }
             }
             window.close()
         }
