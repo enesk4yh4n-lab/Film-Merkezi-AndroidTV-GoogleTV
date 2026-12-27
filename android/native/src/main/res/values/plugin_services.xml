@@ -1,0 +1,8 @@
+<resources>
+    <string name="plugin_settings_title">Eklenti ayarları</string>
+    <string name="plugin_settings_save">Kaydet</string>
+    <string name="plugin_unlisted">Depoda listelenmiyor</string>
+    <string name="plugin_withdrawal_title">Eklenti kullanım bilgisi</string>
+    <string name="plugin_withdrawal_message">Bu eklentilerin desteği yayıncı tarafından durduruldu. Yeni içerik ve kaynak isteklerinde kullanılmayacaklar. Listem, geçmiş ve devam kayıtlarınız korunuyor.</string>
+    <string name="plugin_withdrawal_inspect">Eklentileri göster</string>
+</resources>

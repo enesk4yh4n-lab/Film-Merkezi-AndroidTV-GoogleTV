@@ -95,6 +95,13 @@ class NativeSiteProvider(private val template:SiteSpec,private val network:WebTr
     suspend fun parseList(body:String,url:String)=PluginWire.page(invoke("parseList",JSONObject().put("body",body).put("url",url)))
     internal suspend fun section(section:CatalogSection,cursor:PageCursor?):CatalogPage {
         val current=site
+        if(Sites.serviceSection(current.id,section)) {
+            require(cursor==null||cursor.siteId==current.id)
+            val page=PluginWire.page(invoke("catalog.section",JSONObject().put("section",section.name)
+                .put("next",cursor?.let(Contracts::cursor)?:JSONObject.NULL)))
+            require(page.cards.all{it.ref.siteId==current.id}&&(page.next==null||page.next.siteId==current.id)) { "Katalog hizmeti farklı site kimliği döndürdü" }
+            return CatalogContent.catalog(page)
+        }
         val routes=section.routes(current.id)
         val cards=mutableListOf<Card>()
         val more=linkedMapOf<String,String>()
@@ -131,6 +138,6 @@ class NativeSiteProvider(private val template:SiteSpec,private val network:WebTr
     fun trim(){standalone=null}
 }
 
-class SourceResolver(private val network:WebTransport,private val youtube:YoutubeResolver=NewPipeYoutube(network)) {
+class SourceResolver(private val network:WebTransport,private val youtube:YoutubeResolver?=null) {
     suspend fun resolve(option:SourceOption)=PluginWire.source(PluginGateway.call(Sites.get(option.content.siteId),"resolver","resolve",JSONObject().put("option",Contracts.option(option)),network,youtube){PluginGateway.standalone()})
 }

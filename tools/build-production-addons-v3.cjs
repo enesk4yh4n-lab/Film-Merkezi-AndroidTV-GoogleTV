@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {validateJar,hash}=require('./android-distribution.cjs');
 const args={};for(let i=2;i<process.argv.length;i+=2){if(!process.argv[i].startsWith('--')||!process.argv[i+1])throw Error('Expected --option value');args[process.argv[i].slice(2)]=process.argv[i+1];}
-for(const k of ['repository','out','key','artifact','min-app','expected-revision'])if(!args[k])throw Error('Missing --'+k);
+for(const k of ['repository','out','key','artifact','min-app','expected-revision','component-artifact','component-version'])if(!args[k])throw Error('Missing --'+k);
 const root=path.resolve(__dirname,'..'),repo=fs.realpathSync(args.repository),baseline=path.join(repo,'v3'),out=path.resolve(args.out),keyPath=fs.realpathSync(args.key);
 const reports=fs.realpathSync(path.join(root,'reports'));
 if(path.dirname(out)!==reports||fs.existsSync(out))throw Error('Use a fresh direct reports child');
@@ -28,21 +28,43 @@ for(const entry of previous.packages){
  modules.set(entry.id,{entry,module:m,manifest:raw,artifact,signature:fs.readFileSync(safe(baseline,entry.manifest.replace(/\.json$/,'.sig')))});
 }
 const policy=read(path.join(repo,'shared/network-policy.source.json'));
-if(policy.schemaVersion!==1||policy.revision!==previous.networkPolicy.revision+1||new Set(policy.rules.map(x=>x.id)).size!==policy.rules.length)throw Error('Invalid new policy revision');
-const adapter=fs.readFileSync(args.artifact);validateJar(adapter);if(adapter.length>4*1024*1024)throw Error('Adapter exceeds SDK limit');
+const samePolicy=policy.revision===previous.networkPolicy.revision&&JSON.stringify(policy)===JSON.stringify(JSON.parse(oldPolicy));
+if(policy.schemaVersion!==1||(!samePolicy&&policy.revision!==previous.networkPolicy.revision+1)||new Set(policy.rules.map(x=>x.id)).size!==policy.rules.length)throw Error('Invalid new policy revision');
+const adapter=fs.readFileSync(args.artifact);validateJar(adapter,{standalone:true});if(adapter.length>4*1024*1024)throw Error('Adapter exceeds SDK limit');
 const sources=fs.readdirSync(path.join(repo,'single-packages')).filter(id=>/^p\d{3}$/.test(id)).sort().map(id=>read(path.join(repo,'single-packages',id,'source.json')));
-const retired=new Set(sources.filter(s=>s.retired===true).map(s=>s.id));
-const expectedRetired=['p016','p017','p018','p022'];
+const scope=read(path.join(root,'docs/eklenti-calisma-kapsami.json'));
+if(scope.schemaVersion!==1||!Array.isArray(scope.excluded)||scope.excluded.some(id=>!/^p[0-9]{3}$/.test(id))||new Set(scope.excluded).size!==scope.excluded.length)throw Error('Review current user scope');
+const retired=new Set([...sources.filter(s=>s.retired===true).map(s=>s.id),...scope.excluded]);
+const expectedRetired=[...retired].sort();
 for(const id of expectedRetired)if(!retired.has(id))throw Error('Retirement not prepared: '+id);
-const active=sources.filter(s=>s.retired!==true);
+const active=sources.filter(s=>!retired.has(s.id));
 const expected=previous.packages.filter(p=>p.type==='site'&&!retired.has(p.id)).map(p=>p.id).sort();
 if(JSON.stringify(active.map(s=>s.id))!==JSON.stringify(expected))throw Error('Active P code scope changed; review numbering');
 fs.mkdirSync(out);
 function write(relative,bytes){const file=safe(out,relative);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,bytes);}
 function sign(relative,value){const bytes=Buffer.from(JSON.stringify(value,null,2)+'\n');write(relative,bytes);write(relative.replace(/\.json$/,'.sig'),crypto.sign('sha256',bytes,key).toString('base64')+'\n');return {path:relative,size:bytes.length,sha256:hash(bytes)};}
-const networkPolicy={...sign('network-policy/'+policy.revision+'/network-policy.json',policy),revision:policy.revision};
+let networkPolicy;
+if(samePolicy){
+ write(previous.networkPolicy.path,oldPolicy);
+ write(previous.networkPolicy.path.replace(/\.json$/,'.sig'),fs.readFileSync(safe(baseline,previous.networkPolicy.path.replace(/\.json$/,'.sig'))));
+ networkPolicy=previous.networkPolicy;
+}else networkPolicy={...sign('network-policy/'+policy.revision+'/network-policy.json',policy),revision:policy.revision};
 const packages=[];
+const componentId='component-youtube',componentArtifact=fs.readFileSync(args['component-artifact']);
+validateJar(componentArtifact,{standalone:true});
+const componentVersion=args['component-version'];
+if(!/^(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})$/.test(componentVersion))throw Error('Invalid component version');
+const componentBaseline=modules.get(componentId);
+if(!componentBaseline||componentVersion.localeCompare(componentBaseline.module.version,'en',{numeric:true})<=0||fs.existsSync(path.join(baseline,'packages',componentId,componentVersion)))throw Error('Review a new immutable component version');
 for(const item of modules.values())if(item.module.type!=='site'){
+ if(item.module.id===componentId){
+  const prefix='packages/'+componentId+'/'+componentVersion+'/';
+  const value={...item.module,version:componentVersion,minAppVersionCode:minApp,
+   extensionApi:{version:1,requires:{network:1,media:1}},
+   artifact:{path:prefix+'plugin.jar',size:componentArtifact.length,sha256:hash(componentArtifact)}};
+  write(prefix+'plugin.jar',componentArtifact);const signed=sign(prefix+'manifest.json',value);
+  packages.push({...item.entry,version:componentVersion,minAppVersionCode:minApp,manifest:signed.path,manifestSha256:signed.sha256});continue;
+ }
  write(item.entry.manifest,item.manifest);write(item.entry.manifest.replace(/\.json$/,'.sig'),item.signature);write(item.module.artifact.path,item.artifact);packages.push(item.entry);
 }
 const compare=(a,b)=>a.localeCompare(b,'en',{numeric:true});
@@ -60,14 +82,31 @@ for(const spec of active){
   if(episodeNumbering)site.episodeNumbering=episodeNumbering;
   site.embeddedPlayback={profile:'browser-hls-v1',commonNetwork:true,mediaPathPrefix,playlistQuery,recipe:{...recipe,script}};
  }
- const dependencies=spec.requiresYoutube===false?[]:old.module.dependencies;
- const manifest={...spec,site,name:spec.id.toUpperCase(),schemaVersion:3,platform:'android',runtime:'kotlin-dex-v3',sdkMin:3,sdkMax:4,minAppVersionCode:minApp,minNetworkPolicyRevision:policy.revision,version,entryClass:'app.filmmerkezi.addon.StandaloneEntry',dependencies,artifact:{path:prefix+'plugin.jar',size:adapter.length,sha256:hash(adapter)}};
+ const dependencies=spec.requiresYoutube===false?[]:old.module.dependencies.map(d=>d.id===componentId?{...d,minVersion:componentVersion}:d);
+ const sections=Object.keys(site.catalogSections||{});
+ const extensionApi={...spec.extensionApi,version:1,requires:{...spec.extensionApi?.requires,network:1,media:1},
+  ...(sections.length?{operations:{...spec.extensionApi?.operations,'catalog.section':35000},catalogSections:sections}:{})};
+ const manifest={...spec,site,extensionApi,name:spec.id.toUpperCase(),schemaVersion:3,platform:'android',runtime:'kotlin-dex-v3',sdkMin:3,sdkMax:4,minAppVersionCode:minApp,minNetworkPolicyRevision:policy.revision,version,entryClass:'app.filmmerkezi.addon.StandaloneEntry',dependencies,artifact:{path:prefix+'plugin.jar',size:adapter.length,sha256:hash(adapter)}};
  delete manifest.retired;delete manifest.requiresYoutube;
  write(prefix+'plugin.jar',adapter);const signed=sign(prefix+'manifest.json',manifest);
  packages.push({id:spec.id,name:spec.id.toUpperCase(),type:'site',version,minAppVersionCode:minApp,manifest:signed.path,manifestSha256:signed.sha256});
 }
+if(args['c001-artifact']){
+ const spec=read(path.join(repo,'single-packages/c001/source.json'));
+ if(spec.id!=='c001'||spec.site.id!=='c001'||!spec.site.liveCatalog||modules.has('c001'))throw Error('Review C001 identity');
+ const artifact=fs.readFileSync(args['c001-artifact']);validateJar(artifact,{standalone:true});
+ const version='3.0.0',prefix='packages/c001/'+version+'/';
+ const manifest={...spec,schemaVersion:3,platform:'android',runtime:'kotlin-dex-v3',sdkMin:3,sdkMax:4,
+  minAppVersionCode:minApp,minNetworkPolicyRevision:policy.revision,version,entryClass:'app.filmmerkezi.addon.StandaloneEntry',
+  extensionApi:{version:1,requires:{network:1,media:1}},dependencies:[],
+  artifact:{path:prefix+'plugin.jar',size:artifact.length,sha256:hash(artifact)}};
+ write(prefix+'plugin.jar',artifact);const signed=sign(prefix+'manifest.json',manifest);
+ packages.push({id:'c001',name:'C001',type:'site',version,minAppVersionCode:minApp,manifest:signed.path,manifestSha256:signed.sha256});
+}
 packages.sort((a,b)=>a.id.localeCompare(b.id));
-const index={...previous,revision:previous.revision+1,networkPolicy,packages};
+const decisions=new Map((previous.packageStates||[]).map(d=>[d.id,d]));
+for(const id of expectedRetired)decisions.set(id,{id,state:'withdrawn',reason:'Bu eklentinin desteği sona erdi.'});
+const index={...previous,revision:previous.revision+1,networkPolicy,packages,packageStates:[...decisions.values()].sort((a,b)=>a.id.localeCompare(b.id))};
 sign(INDEX,index);
 for(const entry of packages){
  const m=read(safe(out,entry.manifest));

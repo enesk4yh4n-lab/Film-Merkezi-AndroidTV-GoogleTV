@@ -658,7 +658,8 @@ internal class PlaybackSession(
                 handler.post { if (token == attempt) headerVariant = value }
             }.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
                 .writeTimeout(12, TimeUnit.SECONDS).callTimeout(0, TimeUnit.MILLISECONDS).build()
-            val ds = OkHttpDataSource.Factory(NetworkPermissionGate.client(http,"playback")).setDefaultRequestProperties(headers)
+            val sessionHttp=PlaybackRequestSessions.client(source,http)
+            val ds = OkHttpDataSource.Factory(NetworkPermissionGate.client(sessionHttp,"playback")).setDefaultRequestProperties(headers)
                 .setTransferListener(object : TransferListener {
                     private val last = java.util.concurrent.atomic.AtomicLong()
                     override fun onTransferInitializing(source: DataSource, spec: DataSpec, network: Boolean) {}

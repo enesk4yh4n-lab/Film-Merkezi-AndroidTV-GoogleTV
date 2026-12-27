@@ -32,13 +32,14 @@ object PackageSets {
             val browserOrigin=it.optString("browserPlaybackOrigin").takeIf(String::isNotEmpty)?.trimEnd('/')
             val archiveMode = if (m.standalone) it.optString("episodeNumbering", "seasoned") else null
             it.getString("id") to CatalogPluginMetadata(m.id+"@"+m.version+":"+m.hash,
-                CatalogSection.fromManifest(it),m.id,browserOrigin,m.embeddedPlayback,m.standalone,archiveMode)
+                CatalogSection.fromManifest(it),m.id,browserOrigin,m.embeddedPlayback,m.standalone,archiveMode,
+                m.serviceContract.operations.keys,m.serviceContract.catalogSections,app.filmmerkezi.tv.core.PluginImageHeaders.parse(it))
         }}.toMap()
         Sites.installed(orderedSites(active),metadata)
     }
-    private fun activeModules(state:JSONObject,modules:Map<String,UpdateProtocol.Module>):List<UpdateProtocol.Module>{
+    internal fun activeModules(state:JSONObject,modules:Map<String,UpdateProtocol.Module>):List<UpdateProtocol.Module>{
         val packages=state.getJSONObject("packages")
-        val enabled=modules.keys.filter{packages.optJSONObject(it)?.optBoolean("enabled",true)==true}.toMutableSet()
+        val enabled=modules.keys.filter{packages.optJSONObject(it)?.optBoolean("enabled",true)==true&&!PackageAvailability.blocked(state,it,modules.getValue(it))}.toMutableSet()
         do {val unavailable=enabled.filter{key->modules.getValue(key).dependencies.any{it.publisher+"/"+it.id !in enabled}}
             enabled.removeAll(unavailable.toSet())
         } while(unavailable.isNotEmpty())

@@ -24,7 +24,7 @@ class YoutubeLegacyTransportTest {
         assertEquals(16*1024*1024,BufferProfile.LONG.targetBytes(tinyHeap*4))
         assertEquals(32*1024*1024,BufferProfile.LONG.targetBytes(tinyHeap*8))
     }
-    private fun source(url:String="https://rr1.googlevideo.com/videoplayback",youtube:Boolean=true)=JSONObject().put("url",url).put("playbackRequirements",JSONArray(if(youtube)listOf("youtube")else emptyList<String>()))
+    private fun source(url:String="https://rr1.googlevideo.com/videoplayback",youtube:Boolean=true)=JSONObject().put("url",url).put("playbackRequirements",JSONArray(if(youtube)listOf("youtube","http1-api-max-25")else emptyList<String>()))
     @Test fun legacyYoutubeTransportKeepsSessionWhileUsingHttp1(){
         val base=OkHttpClient()
         for(api in listOf(23,24,25)){
@@ -37,7 +37,18 @@ class YoutubeLegacyTransportTest {
         val base=OkHttpClient()
         for(api in listOf(26,29,36))assertSame(base,PlaybackHttpPolicy.mediaTransport(source(),base,api))
         assertSame(base,PlaybackHttpPolicy.mediaTransport(source(youtube=false),base,24))
-        assertSame(base,PlaybackHttpPolicy.mediaTransport(source("https://media.example/video.mp4"),base,24))
-        assertSame(base,PlaybackHttpPolicy.mediaTransport(source("https://googlevideo.com.unrelated.invalid/videoplayback"),base,24))
+        assertSame(base,PlaybackHttpPolicy.mediaTransport(source("https://media.example/video.mp4",youtube=false),base,24))
+        assertSame(base,PlaybackHttpPolicy.mediaTransport(source("https://googlevideo.com.unrelated.invalid/videoplayback",youtube=false),base,24))
+    }
+    @Test fun anyProviderCanDeclareTransportWithoutAddingAnApkHostRule() {
+        val base=OkHttpClient()
+        val source=source("https://new-provider.example/video.mp4",youtube=false)
+        source.put("playbackRequirements",JSONArray(listOf("http1-api-max-29")))
+        assertEquals(listOf(Protocol.HTTP_1_1),PlaybackHttpPolicy.mediaTransport(source,base,29).protocols)
+        assertSame(base,PlaybackHttpPolicy.mediaTransport(source,base,30))
+        source.put("playbackRequirements",JSONArray(listOf("http1")))
+        assertEquals(listOf(Protocol.HTTP_1_1),PlaybackHttpPolicy.mediaTransport(source,base,36).protocols)
+        source.put("playbackRequirements",JSONArray(listOf("youtube","http1-api-max-invalid")))
+        assertSame(base,PlaybackHttpPolicy.mediaTransport(source,base,24))
     }
 }

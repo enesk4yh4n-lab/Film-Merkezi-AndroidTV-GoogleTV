@@ -1,0 +1,11 @@
+# Instrumentation fixtures are local QA code and are not shipped in the application.
+-keep class app.filmmerkezi.tv.** { *; }
+-keep class org.junit.** { *; }
+-keep class org.mozilla.javascript.** { *; }
+-dontwarn org.codehaus.mojo.animal_sniffer.IgnoreJRERequirement
+-dontwarn org.mozilla.javascript.tools.**
+-dontwarn org.mozilla.javascript.JavaToJSONConverters
+-dontwarn javax.script.**
+-dontwarn jdk.dynalink.**
+-dontwarn com.google.errorprone.annotations.CanIgnoreReturnValue
+-dontwarn com.google.errorprone.annotations.MustBeClosed

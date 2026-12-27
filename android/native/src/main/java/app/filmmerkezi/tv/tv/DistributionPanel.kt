@@ -353,12 +353,14 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
         PluginState.REMOVAL_READY->R.string.updates_plugin_removal_prepared
         PluginState.DISABLED->R.string.updates_plugin_disabled
         PluginState.WITHDRAWN->R.string.updates_plugin_withdrawn
+        PluginState.UNLISTED->R.string.plugin_unlisted
         PluginState.NEWER_APP_REQUIRED->R.string.updates_plugin_newer_app
     })
     private fun groupRows(group:PluginGroup)=listOf(ClassicRow("active-version",s(R.string.updates_plugin_active_version),group.active?.module?.version?:s(R.string.updates_plugin_not_installed),enabled=false))+
         (group.prepared?.let{listOf(ClassicRow("prepared-version",s(R.string.updates_plugin_ready_version),it.module.version,enabled=false))}?:emptyList())+
         group.resolvers.map{ClassicRow("resolver:"+it.key,pluginCode(it.module.id),it.module.version,enabled=false)}+
-        group.missingResolvers.map{ClassicRow("missing:"+it,pluginCode(it),s(R.string.updates_plugin_missing_resolver),enabled=false)}
+        group.missingResolvers.map{ClassicRow("missing:"+it,pluginCode(it),s(R.string.updates_plugin_missing_resolver),enabled=false)}+
+        (group.withdrawalReason.takeIf{it.isNotBlank()}?.let{listOf(ClassicRow("withdrawal",s(R.string.updates_plugin_withdrawn),it,enabled=false))}?:emptyList())
     private fun prepareInstall(parent:()->Unit,key:String,oneClick:Boolean=false,plan:suspend()->List<PackageInstaller.Candidate>){
         if(!idle()||work?.isActive==true)return
         if(manager.pluginInstall.value.busy||manager.store.hasInstallJob){showInstallJob();return}
@@ -477,7 +479,64 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
                     prepareInstall({installedPlugin(group)},"update"){installer.plan(group.current.repo,group.current.module.id)}
                 })
             if(group.state!=PluginState.REMOVAL_READY)add(ClassicAction("remove",s(R.string.updates_remove)){removal(group.key)})
+            group.active?.takeIf { it.module.serviceContract.settings.isNotEmpty() }?.let { installed->
+                add(ClassicAction("plugin-settings",s(R.string.plugin_settings_title)){pluginSettings(installed)})
+            }
         },message=pluginState(group))
+    }
+    private fun pluginSettings(installed:InstalledModule,focus:String?=null) {
+        val p=show(pluginCode(installed.module.id)+" · "+s(R.string.plugin_settings_title),::open,installed.key)
+        val token=generation
+        val fields=installed.module.serviceContract.settings
+        val preferences=PluginPreferences(activity,installed.key,fields)
+        p.loading(true)
+        observer=scope.launch {
+            try {
+                val values=withContext(Dispatchers.IO){preferences.values()}
+                if(token!=generation)return@launch
+                p.loading(false)
+                fun save(field:PluginSetting,value:Any) { launchWork {
+                    withContext(Dispatchers.IO) {
+                        val current=manager.store.snapshot().getJSONObject("packages").optJSONObject(installed.key)
+                        check(current!=null&&current.getString("artifact")==installed.module.hash) { "Eklenti değişti; ayarları yeniden açın" }
+                        preferences.set(field.key,value)
+                    }
+                    if(token==generation)pluginSettings(installed,field.key)
+                } }
+                p.update(fields.map { field->
+                    val value=values.get(field.key)
+                    val label=when(field.type) {
+                        "toggle" -> s(if(value as Boolean)R.string.settings_on else R.string.settings_off)
+                        "choice" -> field.choices.single{it.first==value}.second
+                        else -> if(field.secret&&value.toString().isNotEmpty())"••••••"else value.toString()
+                    }
+                    ClassicRow(field.key,field.label,label)
+                }) { key->
+                    val field=fields.single{it.key==key}
+                    when(field.type) {
+                        "toggle" -> save(field,!values.getBoolean(key))
+                        "choice" -> display(ClassicDialog.Builder(activity).setTitle(field.label)
+                            .setSingleChoiceItems(field.choices.map{it.second}.toTypedArray(),field.choices.indexOfFirst{it.first==values.getString(key)}) { d,index->
+                                d.dismiss();save(field,field.choices[index].first)
+                            })
+                        else -> {
+                            val input=EditText(activity).apply {
+                                tag="plugin-setting-input"
+                                setSingleLine();setTextColor(ClassicUi.foreground)
+                                inputType=android.text.InputType.TYPE_CLASS_TEXT or if(field.secret)android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_TEXT_VARIATION_NORMAL
+                                filters=arrayOf(android.text.InputFilter.LengthFilter(field.maxLength))
+                                setText(values.getString(key));setSelection(text.length)
+                            }
+                            display(ClassicDialog.Builder(activity).setTitle(field.label).setView(input)
+                                .setPositiveButton(R.string.plugin_settings_save){_,_->save(field,input.text.toString())}
+                                .setNegativeButton(R.string.tv_cancel,null))
+                        }
+                    }
+                }
+                focus?.let(p::requestKey)
+            } catch(e:CancellationException) { throw e }
+            catch(e:Exception) { if(token==generation){p.loading(false);error(e)} }
+        }
     }
     private fun unusedResolvers(){val p=show(s(R.string.updates_unused_resolvers),::technical,"technical");inventoryPage(p){inventory->val entries=inventory.unusedResolvers
         p.update(entries.map{ClassicRow(it.key,pluginCode(it.module.id),it.module.version)},message=s(R.string.updates_unused_resolvers_help)){key->

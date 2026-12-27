@@ -158,12 +158,7 @@ a.overlay(a.getString(R.string.ux_sources), true, back = a::cancelEntry)
 
     private fun drawInitialSources(detail: Detail, resume: Long) {
         val pool = a.sourceState.value
-        val browserOption = pool.options.firstOrNull { option ->
-            option.extractor == "lider-playerjs" && option.content.kind == ContentKind.EPISODE &&
-                Sites.embeddedPlayback(option.content.siteId)?.let { it.interactive && it.acceptsPlayer(option.content.pageUrl) } == true
-        }
         val actions = buildList {
-            if (browserOption != null) add(ClassicAction("browser", a.getString(R.string.tv_interactive_browser_open)) { startInteractiveEpisode(detail, browserOption, resume) })
             if (!pool.pending) add(ClassicAction("retry", a.getString(R.string.tv_retry)) { chooseSource(detail, resume) })
         }
         a.classicOverlay?.update(sourceRows(pool),
@@ -172,40 +167,6 @@ a.overlay(a.getString(R.string.ux_sources), true, back = a::cancelEntry)
             val option = a.sourceState.value.options.firstOrNull { it.id == id && it.state == OptionState.AVAILABLE } ?: return@update
             a.initialSourceDetail = null; a.classicOverlay?.close(); a.sourceStartJob?.cancel()
             a.sourceStartJob = a.scope.launch { a.play(detail.card, listOf(option) + a.sourceState.value.options.filter { it.id != id && it.state == OptionState.AVAILABLE }, resume) }
-        }
-    }
-
-    private fun startInteractiveEpisode(detail: Detail, option: SourceOption, resume: Long) {
-        val site = option.content.siteId
-        val policy = Sites.embeddedPlayback(site)?.takeIf { it.interactive } ?: return
-        val revision = a.sourceRevision
-        a.initialSourceDetail = null
-        a.classicOverlay?.close()
-        a.sourceStartJob?.cancel()
-        a.sourceStartJob = a.scope.launch {
-            try {
-                a.data.checkSourceAllowed(option)
-                val source = InteractiveEpisodePlayback.resolve(a, option.copy(url = option.content.pageUrl), policy)
-                if (!a.foreground || revision != a.sourceRevision) return@launch
-                if (source == null) { showInitialSources(detail, resume); return@launch }
-                a.data.checkSourceAllowed(option)
-                if (Sites.embeddedPlayback(site) != policy || !a.foreground || revision != a.sourceRevision) return@launch
-                a.primedSources[option.id] = source
-                a.play(detail.card, listOf(option) + a.sourceState.value.options.filter { it.id != option.id && it.state == OptionState.AVAILABLE }, resume)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                if (a.foreground && revision == a.sourceRevision) {
-                    val message = when (error) {
-                        is InteractiveEpisodePlayback.BrowserUpdateRequired -> a.getString(R.string.tv_interactive_browser_update)
-                        is InteractiveEpisodePlayback.PlaylistNotReady -> a.getString(if (error.foundCandidate)
-                            R.string.tv_interactive_playlist_unreachable else R.string.tv_interactive_playlist_missing)
-                        else -> sourceFailureText(a, error)
-                    }
-                    sourceProblem(message)
-                    showInitialSources(detail, resume)
-                }
-            }
         }
     }
 
@@ -234,7 +195,7 @@ a.overlay(a.getString(R.string.ux_sources), true, back = a::cancelEntry)
     internal suspend fun browserSource(detail: Detail): SourceOption? {
         val ref = detail.card.ref
         val policy = Sites.embeddedPlayback(ref.siteId) ?: return null
-        if (policy.recipe != null || policy.interactive) return null
+        if (policy.recipe != null) return null
         val origin = Sites.browserPlaybackOrigin(ref.siteId) ?: return null
         if (!a.settings.value.sourceAllowed(ref.siteId)) return null
         val options = if (detail.options.isNotEmpty()) detail.options else try {

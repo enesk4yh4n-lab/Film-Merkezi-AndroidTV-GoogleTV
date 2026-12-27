@@ -33,7 +33,7 @@ class PluginInventoryTest {
         assertEquals(PluginState.ACTIVE,inventory(active).providers.single().state)
         assertEquals(PluginState.UPDATE_AVAILABLE,inventory(active,entries=listOf(entry("p002","2.0.0"))).providers.single().state)
         assertEquals(PluginState.NEWER_APP_REQUIRED,inventory(active,entries=listOf(entry("p002","2.0.0",99))).providers.single().state)
-        assertEquals(PluginState.WITHDRAWN,inventory(active,entries=emptyList()).providers.single().state)
+        assertEquals(PluginState.UNLISTED,inventory(active,entries=emptyList()).providers.single().state)
     }
     @Test fun disabledDependencyDoesNotAppearAsWorkingProvider(){
         val active=JSONObject().put("$fp/p002",record("p002","p002",dependency="r002")).put("$fp/r002",record("r002").put("enabled",false))

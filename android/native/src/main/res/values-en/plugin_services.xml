@@ -1,0 +1,8 @@
+<resources>
+    <string name="plugin_settings_title">Add-on settings</string>
+    <string name="plugin_settings_save">Save</string>
+    <string name="plugin_unlisted">No longer listed in the repository</string>
+    <string name="plugin_withdrawal_title">Withdrawn add-ons</string>
+    <string name="plugin_withdrawal_message">The publisher has withdrawn these add-ons. New catalog and source requests will skip them. Your list, history, and playback progress are preserved.</string>
+    <string name="plugin_withdrawal_inspect">Show add-ons</string>
+</resources>

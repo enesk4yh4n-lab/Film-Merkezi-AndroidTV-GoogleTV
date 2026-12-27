@@ -57,7 +57,7 @@ class CatalogRepository(private val network:WebTransport,private val works:WorkS
         return unified("filtered:$siteId:${q.signature}:$cursors",cursors,siteId,persist=true,verifyDetails=false,eligible={Sites.get(it).supports(q.kind)}){p,c->p.filtered(q,c,check={budget.getAndDecrement()>0})}
     }
     fun observeSection(section:CatalogSection,cursors:Map<String,PageCursor> = emptyMap(),siteId:String?=null):Flow<UnifiedPage> =
-        unified("section:$section:$siteId:$cursors",cursors,siteId,eligible={section.routes(it).isNotEmpty()},verifyDetails=false,persist=true){p,c->p.section(section,c)}
+        unified("section:$section:$siteId:$cursors",cursors,siteId,eligible={Sites.serviceSection(it,section)||section.routes(it).isNotEmpty()},verifyDetails=false,persist=true){p,c->p.section(section,c)}
     private fun unified(key:String,cursors:Map<String,PageCursor>,siteId:String?,query:String?=null,
         eligible:(String)->Boolean={true},verifyDetails:Boolean=true,persist:Boolean=false,read:suspend(NativeSiteProvider,PageCursor?)->CatalogPage):Flow<UnifiedPage> = channelFlow {
         val options=requestOptions()

@@ -35,6 +35,14 @@ class PilotWorkerTest {
         UpdateProtocol.verify(raw,signature,index.publicKey)
         val fp=UpdateProtocol.fingerprint(index.publicKey);val repoKey="$fp/${index.id}";val packages=JSONObject()
         val repository=JSONObject().put("key",repoKey).put("id",index.id).put("fingerprint",fp).put("publicKey",index.publicKey).put("name",index.name).put("enabled",true).put("url","https://example.com/${UpdateProtocol.INDEX}").put("revision",index.revision).put("indexHash",UpdateProtocol.sha(raw)).put("index",raw.toString(Charsets.UTF_8)).put("signature",signature)
+        index.policy?.let { policy->
+            val bytes=staged(policy.path)
+            val policySignature=staged(policy.path.replace(".json",".sig")).toString(Charsets.US_ASCII)
+            assertEquals(policy.hash,UpdateProtocol.sha(bytes));assertEquals(policy.size,bytes.size)
+            UpdateProtocol.verify(bytes,policySignature,index.publicKey)
+            repository.put("networkPolicy",JSONObject().put("raw",bytes.toString(Charsets.UTF_8))
+                .put("signature",policySignature).put("hash",policy.hash).put("revision",policy.revision))
+        }
         val currentEntries=index.packages.groupBy{it.id}.values.map{versions->
             versions.maxWithOrNull{a,b->UpdateProtocol.compare(a.version,b.version)}!!
         }

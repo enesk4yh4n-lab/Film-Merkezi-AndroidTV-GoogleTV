@@ -25,7 +25,7 @@ class HeaderMetadataPolicyTest {
         assertEquals(original,requests.last().header("Referer"));assertEquals(listOf("https://alternate.example/"),accepted)
     }
     @Test fun genericSourcesAndUnsafeAlternateOriginsDoNotGetHeaderTrials() {
-        for(s in listOf(source(false),source(subtitle="http://alternate.example/a.vtt"),source(subtitle="https://media.example/a.vtt"),source(subtitle="https://provider.example/a.vtt"))) {
+        for(s in listOf(source(false),source(false).put("id","rapidrame-legacy-id"),source(subtitle="http://alternate.example/a.vtt"),source(subtitle="https://media.example/a.vtt"),source(subtitle="https://provider.example/a.vtt"))) {
             var calls=0
             val client=PlaybackHttpPolicy.client(s,OkHttpClient()){fail("No header selection expected")}.newBuilder().addInterceptor{chain->
                 calls++;Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(404).message("fixture").body("".toResponseBody()).build()

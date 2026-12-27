@@ -71,10 +71,10 @@ class LiveChannelsTest {
         }.exceptionOrNull() is java.io.IOException)
     }
 
-    @Test fun m3uAcceptsThreeMiBAndRejectsLargerBodies() {
+    @Test fun m3uAcceptsTenMiBAndRejectsLargerBodies() {
         val prefix = "#EXTM3U\n#"
         val tail = "\n#EXTINF:-1,Kanal\nhttps://media.example.com/channel.m3u8\n"
-        val list = prefix + "x".repeat(3 * 1024 * 1024 - prefix.length - tail.length) + tail
+        val list = prefix + "x".repeat(10 * 1024 * 1024 - prefix.length - tail.length) + tail
         assertEquals("Kanal", UserIptvParser.playlist(list, "fixture", "Fixture").channels.single().name)
         assertTrue(runCatching { UserIptvParser.playlist(list + "x", "fixture", "Fixture") }.isFailure)
     }
@@ -229,7 +229,7 @@ class LiveChannelsTest {
         assertEquals("Spor", UserIptvParser.playlist(playlist, "xtream", "Fixture").channels.single().group)
     }
 
-    @Test fun xtreamSupportsCustomPortsWithoutEnablingHttpPlaylists() = kotlinx.coroutines.runBlocking {
+    @Test fun xtreamSupportsCustomPortsAndFetchedPlaylistAddressesStillRequireHttps() = kotlinx.coroutines.runBlocking {
         val typed = requireNotNull(XtreamIptv.server("provider.example.org:8080"))
         assertTrue(typed.isHttps)
         assertEquals(8080, typed.port)
@@ -243,7 +243,8 @@ class LiveChannelsTest {
             assertEquals("get_live_streams", url.queryParameter("action"))
             org.json.JSONArray("""[{"stream_id":6,"name":"Channel"}, {"stream_id":7,"name":"Other","category_id":70}]""")
         }
-        assertTrue(runCatching { UserIptvParser.playlist(playlist, "local", "Fixture") }.isFailure)
+        assertNull(UserIptvNetwork.address("http://provider.example.org:8080/list.m3u"))
+        assertEquals(1, UserIptvParser.playlist(playlist, "local", "Fixture").channels.size)
         val channel = UserIptvParser.playlist(playlist, "xtream", "Fixture", xtreamServer = http).channels.single()
         assertEquals("News", channel.group)
         assertTrue(channel.url.endsWith("/6.ts"))

@@ -11,21 +11,11 @@ import java.security.Signature
 import java.util.Base64
 
 class EmbeddedPlaybackManifestTest {
-    @Test fun interactiveEpisodePolicyOnlyAcceptsProviderEpisodeAndHlsFamily() {
+    @Test fun retiredProviderSpecificInteractiveProfileIsNotAccepted() {
         val manifest = JSONObject("""{"id":"p018","browserPlaybackOrigin":"https://liderfilmizle.vip",
             "embeddedPlayback":{"profile":"interactive-episode-hls-v1","commonNetwork":true,
             "mediaPathPrefix":"/hls2/","playlistQuery":"t"}}""")
-        val policy = checkNotNull(EmbeddedPlaybackPolicy.fromManifest(manifest))
-        assertTrue(policy.interactive)
-        assertTrue(policy.acceptsPlayer("https://liderfilmizle.vip/dizi/example/sezon-1/bolum-10"))
-        assertFalse(policy.acceptsPlayer("https://liderfilmizle.vip/dizi/example/sezon-1/bolum-10?test=1"))
-        assertFalse(policy.acceptsPlayer("https://liderfilmizle.vip/film/example"))
-        assertFalse(policy.acceptsPlayer("https://other.example/dizi/example/sezon-1/bolum-10"))
-        assertTrue(policy.isMasterPath("/hls2/fixture/master.m3u8"))
-        assertFalse(policy.isMasterPath("/hls2/fixture/index-v1.m3u8"))
-        assertFalse(policy.allowsMedia("https", "diziroom.com", "/hls2/fixture/master.m3u8"))
-        assertFalse(policy.allowsMedia("https", "o3zr.uk-traffic-076.com.example", "/hls2/fixture/master.m3u8"))
-        assertThrows(IllegalArgumentException::class.java) { EmbeddedPlaybackPolicy.fromManifest(manifest.put("id", "p016")) }
+        assertThrows(IllegalArgumentException::class.java) { EmbeddedPlaybackPolicy.fromManifest(manifest) }
     }
 
     @Test fun standaloneRecipeLimitsTheEntryAndPostSuffix() {

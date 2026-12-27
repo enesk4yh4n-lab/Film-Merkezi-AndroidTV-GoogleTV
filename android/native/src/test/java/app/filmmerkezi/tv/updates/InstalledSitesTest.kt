@@ -67,7 +67,9 @@ class InstalledSitesTest {
         val fp="a".repeat(64);val resolverKey="$fp/r101";val siteKey="$fp/p101"
         fun module(id:String,type:String,deps:List<UpdateProtocol.Dependency> = emptyList())=UpdateProtocol.Module(id,"1.0.0",type,id,38,23,"app.filmmerkezi.addon.Entry",if(type=="site")PluginWire.site(a)else null,deps,listOf(a.base),"packages/$id/1.0.0/plugin.jar","0".repeat(64),1)
         val modules=mapOf(resolverKey to module("r101","resolver"),siteKey to module("p101","site",listOf(UpdateProtocol.Dependency(fp,"r101","1.0.0","2.0.0"))))
-        val records=JSONObject().put(resolverKey,JSONObject().put("enabled",true)).put(siteKey,JSONObject().put("enabled",true));val state=JSONObject().put("packages",records)
+        val records=JSONObject().put(resolverKey,JSONObject().put("enabled",true).put("repo","qa"))
+            .put(siteKey,JSONObject().put("enabled",true).put("repo","qa"))
+        val state=JSONObject().put("packages",records).put("repositories",JSONObject().put("qa",JSONObject()))
         assertEquals(listOf(a.id),PackageSets.activeSites(state,modules).map{it.id})
         records.getJSONObject(resolverKey).put("enabled",false);assertTrue(PackageSets.activeSites(state,modules).isEmpty())
         records.getJSONObject(resolverKey).put("enabled",true);records.getJSONObject(siteKey).put("enabled",false);assertTrue(PackageSets.activeSites(state,modules).isEmpty())

@@ -148,6 +148,7 @@ internal object LiveChannels {
             .filter{it.enabled&&(it.module.type=="iptv"||it.module.site?.has("liveChannels")==true||
                 it.module.standalone && it.module.site?.optBoolean("liveCatalog")==true)&&it.module.minApp<=manager.installedCode}
             .filter{state.getJSONObject("repositories").optJSONObject(it.repo)?.optBoolean("enabled",true)==true}
+            .filterNot{PackageAvailability.blocked(state,it.key,it.module)}
             .sortedBy{it.module.id}.flatMap{module->
                 runCatching{
                     val site = module.module.site

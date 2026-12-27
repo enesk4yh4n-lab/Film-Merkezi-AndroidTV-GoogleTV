@@ -11,5 +11,13 @@ internal class SessionCookies(source:JSONObject):CookieJar {
         }.build()
     }.getOrNull()}}?.toMutableList()?:mutableListOf()
     @Synchronized override fun loadForRequest(url:HttpUrl)=values.filter{it.expiresAt>System.currentTimeMillis()&&it.matches(url)}
+    @Synchronized fun merge(source:JSONObject) {
+        val other=SessionCookies(source)
+        for(cookie in other.values) {
+            values.removeAll{it.name==cookie.name&&it.domain==cookie.domain&&it.path==cookie.path}
+            if(cookie.expiresAt>System.currentTimeMillis())values.add(cookie)
+        }
+        while(values.size>64)values.removeAt(0)
+    }
     @Synchronized override fun saveFromResponse(url:HttpUrl,cookies:List<Cookie>){for(c in cookies){values.removeAll{it.name==c.name&&it.domain==c.domain&&it.path==c.path};values.add(c)};values.removeAll{it.expiresAt<=System.currentTimeMillis()};while(values.size>64)values.removeAt(0)}
 }

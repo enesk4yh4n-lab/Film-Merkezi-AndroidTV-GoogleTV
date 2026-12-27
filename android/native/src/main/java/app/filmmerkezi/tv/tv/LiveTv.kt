@@ -1062,8 +1062,9 @@ internal class LiveTv(
             if (policy.publicLiveMedia) UserIptvNetwork.publicClient
             else NetworkPermissionGate.client(UserIptvNetwork.client, "media") { policy.allows(it, CommonNetworkPolicy.Use.MEDIA) }
         }
-        val client=if(source?.sessionCookies?.isNotEmpty()==true)baseClient.newBuilder().cookieJar(
+        val cookieClient=if(source?.sessionCookies?.isNotEmpty()==true)baseClient.newBuilder().cookieJar(
             app.filmmerkezi.tv.SessionCookies(app.filmmerkezi.tv.core.Contracts.source(source))).build()else baseClient
+        val client=source?.let{app.filmmerkezi.tv.PlaybackRequestSessions.client(app.filmmerkezi.tv.core.Contracts.source(it),cookieClient)}?:cookieClient
         val item = MediaItem.Builder().setMediaId(channel.id).setUri(mediaUrl.toString())
         UserIptvParser.mediaMime(mediaUrl)?.let(item::setMimeType)
         if(source?.type==app.filmmerkezi.tv.core.StreamType.HLS)item.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)

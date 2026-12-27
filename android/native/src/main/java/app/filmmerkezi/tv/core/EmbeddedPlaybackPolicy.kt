@@ -16,14 +16,12 @@ internal data class EmbeddedPlaybackPolicy private constructor(
     val recipe: BrowserRecipe? = null,
 ) {
     private data class MediaOrigin(val host: String, val wildcard: Boolean)
-    val interactive: Boolean get() = profile == "interactive-episode-hls-v1"
 
     fun allowsMedia(scheme: String?, authority: String?, path: String?): Boolean {
         if (scheme != "https" || authority == null || path == null || !path.startsWith(mediaPathPrefix)) return false
         val relativePath = path.removePrefix(mediaPathPrefix)
         if (!mediaPath.matches(relativePath)) return false
         val host = authority.lowercase(Locale.ROOT)
-        if (interactive && !host.endsWith(".uk-traffic-076.com")) return false
         return validHost(host) && if(commonNetwork) app.filmmerkezi.tv.NetworkPermissionGate.allows("$scheme://$authority$path","media") else mediaOrigins.any { rule ->
             if (rule.wildcard) host.endsWith(".${rule.host}") else host == rule.host
         }
@@ -32,7 +30,6 @@ internal data class EmbeddedPlaybackPolicy private constructor(
     fun isMasterPath(path: String?) = path != null && path.startsWith(mediaPathPrefix) && when (profile) {
         "jwplayer-hls-v1" -> masterPath.matches(path.removePrefix(mediaPathPrefix))
         "dailymotion-hls-v1" -> Regex("[A-Za-z0-9_-]{4,80}\\.m3u8").matches(path.removePrefix(mediaPathPrefix))
-        "interactive-episode-hls-v1" -> path.endsWith("/master.m3u8")
         "browser-hls-v1" -> recipe?.let { rule ->
             val file = path.substringAfterLast('/')
             file.endsWith(".m3u8") && (rule.playlistFile == null || file == rule.playlistFile)
@@ -57,7 +54,6 @@ internal data class EmbeddedPlaybackPolicy private constructor(
                     Regex("^/kanal7/izle-[0-9]+-[a-z0-9-]+\\.html$").matches(embedder.encodedPath)
             }
             "browser-hls-v1" -> recipe?.accepts(address) == true
-            "interactive-episode-hls-v1" -> episodePath.matches(address.encodedPath) && address.query == null
             else -> false
         }
     }
@@ -68,7 +64,6 @@ internal data class EmbeddedPlaybackPolicy private constructor(
         private val mediaPath = Regex("(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*")
         private val masterPath = Regex("[A-Za-z0-9_-]+/master\\.m3u8")
         private val queryName = Regex("[A-Za-z][A-Za-z0-9_]{0,31}")
-        private val episodePath = Regex("/dizi/[a-z0-9-]{1,128}/sezon-[0-9]{1,3}/bolum-[0-9]{1,5}/?")
 
         private fun validHost(host: String) = host.length in 3..253 && '.' in host &&
             host.split('.').all(label::matches) && host.substringAfterLast('.').let { tld ->
@@ -93,7 +88,7 @@ internal data class EmbeddedPlaybackPolicy private constructor(
             val recipe = if (profile == "browser-hls-v1") BrowserRecipe.parse(value.getJSONObject("recipe")) else null
             require(value.keys().asSequence().all { it in setOf("profile", "mediaOrigins", "mediaPathPrefix", "playlistQuery", "commonNetwork", "recipe") })
             require(recipe != null || !value.has("recipe"))
-            require(profile in setOf("jwplayer-hls-v1", "dailymotion-hls-v1", "browser-hls-v1", "interactive-episode-hls-v1")) { "Gömülü oynatıcı profili desteklenmiyor" }
+            require(profile in setOf("jwplayer-hls-v1", "dailymotion-hls-v1", "browser-hls-v1")) { "Gömülü oynatıcı profili desteklenmiyor" }
             val common=value.optBoolean("commonNetwork",false)
             require(!common||!value.has("mediaOrigins"))
             if (recipe != null) require(common) { "Tarayıcı tarifi ortak ağ politikası gerektirir" }
@@ -103,16 +98,13 @@ internal data class EmbeddedPlaybackPolicy private constructor(
             val media = (0 until array.length()).map { parseOrigin(array.get(it), allowWildcard = true) }
             require(media.distinct().size == media.size)
             val path = value.get("mediaPathPrefix")
-            require(path is String && path.length <= 128 && prefix.matches(path))
+            require(path is String && path.length <= 128 && (prefix.matches(path) || recipe != null && path == "/"))
             val query = if (value.has("playlistQuery")) {
                 val name = value.get("playlistQuery")
                 require(name is String && queryName.matches(name))
                 name
             } else null
             if (profile == "dailymotion-hls-v1") require(path == "/cdn/manifest/video/")
-            if (profile == "interactive-episode-hls-v1") {
-                require(site.optString("id") == "p018" && origin.host == "liderfilmizle.vip" && common && path == "/hls2/" && query == "t")
-            }
             if (recipe != null) return EmbeddedPlaybackPolicy("https://" + origin.host, profile, media, path, query, common, recipe)
             return EmbeddedPlaybackPolicy("https://${origin.host}", profile, media, path, query,common)
         }

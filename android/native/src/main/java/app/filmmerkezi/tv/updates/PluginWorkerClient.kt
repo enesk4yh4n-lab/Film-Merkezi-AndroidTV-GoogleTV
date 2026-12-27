@@ -37,10 +37,15 @@ class PluginWorkerClient(private val context:Context,private val manager:Distrib
             if(manager.store.bootVerificationPending){
                 val started=SystemClock.elapsedRealtime()
                 var moduleCode=""
-                try{val all=manager.store.packageSnapshot();var checked=0;for(key in all.keys()){
+                try{val snapshot=manager.store.snapshot();val all=manager.store.packageSnapshot()
+                    val modules=all.keys().asSequence().associateWith{UpdateProtocol.module(all.getJSONObject(it).getString("manifest").toByteArray())}
+                    val activeModules=PackageSets.activeModules(snapshot,modules).toSet()
+                    val active=modules.filterValues{it in activeModules}.keys
+                    var checked=0;for(key in all.keys()){
                     val entry=all.getJSONObject(key)
                     if(!entry.optBoolean("enabled",true))continue
-                    val m=UpdateProtocol.module(entry.getString("manifest").toByteArray())
+                    val m=modules.getValue(key)
+                    if(key !in active)continue
                     moduleCode=m.id
                     checked++
                     if(m.type=="iptv"){LiveChannels.verified(manager,m,key);continue}
@@ -77,9 +82,26 @@ class PluginWorkerClient(private val context:Context,private val manager:Distrib
             val fields=payload.optJSONObject("option")?.optJSONObject("fields");val requested=fields?.optString("_resolverId").orEmpty()
             val d=(if(requested.isBlank())ownerModule.dependencies.firstOrNull()else ownerModule.dependencies.singleOrNull{it.id==requested&&(fields?.optString("_resolverPublisher").isNullOrBlank()||it.publisher==fields!!.getString("_resolverPublisher"))})?:throw DataFailure(FailureKind.UNSUPPORTED,"Bildirilen çözümleyici bağımlılığı yok","plugin");d.publisher+"/"+d.id
         }
-        return request(identity,operation,payload,if(operation=="episodes")65000 else 35000)
+        val targetModule=if(identity==owner)ownerModule else UpdateProtocol.module(all.getJSONObject(identity).getString("manifest").toByteArray())
+        return request(identity,operation,payload,targetModule.serviceContract.operations[operation]?:if(operation=="episodes")65000 else 35000)
     }
     suspend fun probe(identity:String,payload:JSONObject)=request(identity,"describe",payload,10000)
+    internal suspend fun callGeneration(token:String,operation:String,sessionId:String):JSONObject {
+        val generation=PluginGenerationStore(manager.store.directory).load(token,android.os.Process.myPid())
+        require(operation in generation.operations) { "Oturum işlemi bildirilmemiş" }
+        val module=UpdateProtocol.module(generation.state.getJSONObject("packages").getJSONObject(generation.owner).getString("manifest").toByteArray())
+        val payload=JSONObject().put("site",module.site).put("sessionId",sessionId).put("_fmGeneration",token)
+        return request(generation.owner,operation,payload,module.serviceContract.operations[operation]?:8000)
+    }
+    internal suspend fun generationControl(token:String,claim:Boolean) {
+        val b=binder()
+        withContext(Dispatchers.IO) {
+            val data=Parcel.obtain();val reply=Parcel.obtain()
+            try { data.writeInterfaceToken(PluginWorkerService.TOKEN);data.writeString(token)
+                check(b.transact(if(claim)PluginWorkerService.CLAIM else PluginWorkerService.RELEASE,data,reply,0));reply.readException()
+            } finally {data.recycle();reply.recycle()}
+        }
+    }
     fun trim(){val b=connected?:return;val data=Parcel.obtain();try{data.writeInterfaceToken(PluginWorkerService.TOKEN);b.transact(PluginWorkerService.TRIM,data,null,IBinder.FLAG_ONEWAY)}catch(_:Exception){}finally{data.recycle()}}
     @OptIn(InternalCoroutinesApi::class)
     private suspend fun request(identity:String,operation:String,payload:JSONObject,timeout:Long):JSONObject {
@@ -131,9 +153,12 @@ internal suspend fun verifyPluginStartup(reconnect:()->Unit,probe:suspend ()->Un
 object ModuleRuntime {
     @Volatile private var prepared=false
     private var client:PluginWorkerClient?=null
+    private var generationDirectory:java.io.File?=null
     @Synchronized fun prepare(context:Context){if(prepared)return
         if(app.filmmerkezi.tv.BuildConfig.MIGRATION){Sites.installed(Sites.defaults);prepared=true;return}
         val manager=DistributionManager.get(context);val installer=PackageInstaller(manager)
+        generationDirectory=manager.store.directory
+        PluginGenerationStore(manager.store.directory).reap()
         runBlocking(Dispatchers.IO){
             if(manager.store.snapshot().optBoolean("bootPending"))installer.recover()
             if(manager.store.snapshot().optBoolean("needsBoot"))manager.store.commit{it.remove("needsBoot");it.put("bootPending",true)}
@@ -148,10 +173,15 @@ object ModuleRuntime {
     }
     fun register(state:JSONObject){
         val modules=PackageSets.validate(state,state.getJSONObject("packages"),app.filmmerkezi.tv.BuildConfig.VERSION_CODE,Build.VERSION.SDK_INT)
-        PackageSets.registerSites(state,modules)
+        val runtimeState=generationDirectory?.let{PluginGenerationStore(it).permissionState(state)}?:state
+        PackageSets.registerSites(runtimeState,modules)
         state.optJSONArray("knownSites")?.let{a->Sites.remember((0 until a.length()).map{PluginWire.site(a.getJSONObject(it))})}
     }
     fun stop(){client?.stop()}
+    internal fun refreshAvailability(state:JSONObject){if(prepared)register(state)}
+    internal suspend fun claimGeneration(token:String){checkNotNull(client){"Eklenti çalışma ortamı hazır değil"}.generationControl(token,true)}
+    internal suspend fun releaseGeneration(token:String){checkNotNull(client){"Eklenti çalışma ortamı hazır değil"}.generationControl(token,false)}
+    internal suspend fun sessionRequest(token:String,operation:String,id:String)=checkNotNull(client){"Eklenti çalışma ortamı hazır değil"}.callGeneration(token,operation,id)
     internal suspend fun awaitReady(){client?.verifyBoot()}
     fun trim(){client?.trim()}
 }

@@ -35,7 +35,8 @@ data class SiteSpec(
 }
 
 internal data class CatalogPluginMetadata(val revision:String,val sections:Map<CatalogSection,List<SectionRoute>>?,val packageId:String?=null,val browserPlaybackOrigin:String?=null,
-    val embeddedPlayback:EmbeddedPlaybackPolicy?=null, val standalone:Boolean=false, val archiveMode:String?=null)
+    val embeddedPlayback:EmbeddedPlaybackPolicy?=null, val standalone:Boolean=false, val archiveMode:String?=null,
+    val operations:Set<String> = emptySet(),val serviceSections:Set<String> = emptySet(),val imageHeaders:Map<String,String> = emptyMap())
 
 object Sites {
     /** Optional historical fixture/migration source set. The normal APK has no site inventory. */
@@ -63,6 +64,7 @@ object Sites {
     val revision:Long get()=configuration.revision
     @Synchronized fun configure(addresses:Map<String,SiteAddress>){if(addresses!=configuration.addresses){configuration=configuration.copy(addresses=addresses.toMap(),sites=templates.map{SiteAddresses.apply(it,addresses[it.id])},revision=configuration.revision+1);installedState.value=all}}
     internal fun declaredSections(id:String)=configuration.catalog[id]?.sections
+    internal fun imageHeaders(id:String)=configuration.catalog[id]?.imageHeaders.orEmpty()
     internal fun catalogPackageId(id:String)=configuration.catalog[id]?.packageId?:id
     fun displayCode(id:String):String {
         val code=catalogPackageId(id)
@@ -70,6 +72,8 @@ object Sites {
     }
     internal fun catalogRevision(id:String)=configuration.catalog[id]?.revision.orEmpty()
     internal fun standalone(siteId: String) = configuration.catalog[siteId]?.standalone == true
+    internal fun pluginOperation(siteId:String,operation:String)=operation in configuration.catalog[siteId]?.operations.orEmpty()
+    internal fun serviceSection(siteId:String,section:CatalogSection)=pluginOperation(siteId,"catalog.section")&&section.name in configuration.catalog[siteId]?.serviceSections.orEmpty()
     internal fun continuousArchive(siteId: String): Boolean =
         configuration.catalog[siteId]?.archiveMode?.let { it == "continuous" } ?: (siteId == "izle7")
     internal fun supportsUnnumberedArchives(siteId: String): Boolean =

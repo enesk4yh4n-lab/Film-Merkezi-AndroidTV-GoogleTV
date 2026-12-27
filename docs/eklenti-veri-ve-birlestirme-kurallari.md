@@ -14,6 +14,8 @@ Bu kurallar çekirdek ve P002–P005 eklenti geliştirmelerine uygulanır. Bir a
 
 ### Canlı yayın
 
+- `C001` ile başlayan C kodları genellikle canlı yayın ve TV kanalı siteleri içindir; P kodları normal site sırasını korur. C paketleri aynı bağımsız site SDK'sını kullanır ve yeni paketler 3.0.0 ile başlar. P026'nın kaldırılması C001'i yeniden P026 olarak yayımlama yetkisi vermez; eski kimlikler yeniden kullanılmaz.
+
 - Eklenti hazırlanırken sitenin kendi canlı yayın sayfaları ve yayın akışı incelenir. Android oynatıcıda ilk görüntüsü ve en az 15 saniye ilerlemesi doğrulanan yayınlar mevcut P koduyla **CANLI** bölümüne eklenir.
 - Yayıncıda bulunan kanal adı, kararlı kanal kimliği, kategori, yayın veya etkinlik türü, logo, program adı, başlangıç ve bitiş saati, saat dilimi, açıklama ve sonraki program bilgileri alınır. Kaynağın sunduğu dil, altyazı ve kalite bilgileri oynatıcıda kullanılabilecek şekilde korunur. Eksik alan boş bırakılır. Maç türü kaynağın açık sınıflandırmasına dayanır.
 - Önce resmî kanal logosu, kanal logosu yayımlanmıyorsa sitenin resmî simgesi kullanılır. Logo imzalı görsel izniyle yüklenir. Görsel yüklenemezse uygulama simgesi gösterilir.

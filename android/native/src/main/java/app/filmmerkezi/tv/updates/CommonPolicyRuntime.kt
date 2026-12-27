@@ -34,7 +34,7 @@ internal object CommonPolicyRuntime {
         if (module.unified) require(policy(repo).revision >= module.minPolicy) { "Eklenti için ortak CDN listesini güncelleyin" }
     }
     fun register(state: JSONObject, modules: Collection<UpdateProtocol.Module>) {
-        if (modules.none { it.unified && it.type != "iptv" }) { NetworkPermissionGate.checker = null; return }
+        if (modules.none { it.unified && it.type != "iptv" }&&!state.optBoolean("activePluginGenerations")) { NetworkPermissionGate.checker = null; return }
         val repos = state.getJSONObject("repositories")
         // All trusted stored policies form the same permission pool for every plugin.
         val policies = repos.keys().asSequence().map { repos.getJSONObject(it) }

@@ -23,9 +23,11 @@ internal class RecipeBrowserNetwork(
     private val postEndpoint: Uri? = null,
     private val playerPage: Uri? = null,
     private val earlyScript: String? = null,
+    initialCookies:List<Cookie> = emptyList(),
+    baseClient:OkHttpClient? = null,
 ) : AutoCloseable {
     private val headTag = Regex("<head(?:\\s+[^<>]*)?>", RegexOption.IGNORE_CASE)
-    private val cookies = mutableListOf<Cookie>()
+    private val cookies = initialCookies.take(128).toMutableList()
     private val jar = object : CookieJar {
         override fun loadForRequest(url: HttpUrl): List<Cookie> = synchronized(cookies) {
             cookies.removeAll { it.expiresAt <= System.currentTimeMillis() }
@@ -39,7 +41,7 @@ internal class RecipeBrowserNetwork(
             }
         }
     }
-    private val client = NetworkPermissionGate.client(OkHttpClient.Builder()
+    private val client = NetworkPermissionGate.client((baseClient?.newBuilder()?:OkHttpClient.Builder())
         .callTimeout(12, TimeUnit.SECONDS)
         .cookieJar(jar)
         .followRedirects(false)
@@ -135,9 +137,12 @@ internal class RecipeBrowserNetwork(
         }.take(32)
     }
 
+    fun allCookies():List<Cookie> = synchronized(cookies){cookies.toList()}
+
     override fun close() {
         client.dispatcher.cancelAll()
         client.connectionPool.evictAll()
+        client.dispatcher.executorService.shutdown()
         synchronized(cookies) { cookies.clear() }
     }
 

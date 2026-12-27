@@ -48,7 +48,9 @@ object UpdateProtocol {
     private fun positive(o:JSONObject,k:String)=o.getLong(k).also{require(it in 1..Int.MAX_VALUE.toLong()){"Geçersiz $k"}}.toInt()
     data class Entry(val id:String,val version:String,val type:String,val name:String,val manifest:String,val hash:String,val minApp:Int)
     data class PolicyFile(val path:String,val hash:String,val size:Int,val revision:Long)
-    data class Index(val id:String,val name:String,val publicKey:String,val revision:Int,val packages:List<Entry>,val policy:PolicyFile?=null,val schema:Int=1,val publicLiveMedia:Boolean=false)
+    data class Index(val id:String,val name:String,val publicKey:String,val revision:Int,val packages:List<Entry>,val policy:PolicyFile?=null,val schema:Int=1,val publicLiveMedia:Boolean=false,val packageStateDeclaration:String?=null) {
+        internal val packageStates:Map<String,PackageDecision> = PackageAvailability.parse(packageStateDeclaration?.let(::JSONArray))
+    }
     private fun schema(o:JSONObject):Int {
         val number=o.getInt("schemaVersion")
         if(o.getString("runtime")==IPTV_RUNTIME){
@@ -76,7 +78,8 @@ object UpdateProtocol {
             require(schema == STANDALONE_SDK || schema == IPTV_SCHEMA)
             o.get("publicLiveMedia").let { require(it is Boolean); it }
         } else false
-        return Index(id(o.getString("id")),text(o.getString("name")),key,positive(o,"revision"),entries,policy,schema,publicLiveMedia)
+        val decisions=if(o.has("packageStates"))o.getJSONArray("packageStates").toString() else null
+        return Index(id(o.getString("id")),text(o.getString("name")),key,positive(o,"revision"),entries,policy,schema,publicLiveMedia,decisions)
     }
     data class Dependency(val publisher:String,val id:String,val min:String,val max:String){fun accepts(v:String)=compare(v,min)>=0&&compare(v,max)<0}
     fun isInstallable(type:String)=type=="site"||type=="iptv"
@@ -87,7 +90,8 @@ object UpdateProtocol {
         schema==3&&type=="resolver" -> id.matches(Regex("component-[a-z][a-z0-9-]{0,47}"))
         else -> false
     }
-    data class Module(val id:String,val version:String,val type:String,val name:String,val minApp:Int,val minSdk:Int,val entry:String,val site:JSONObject?,val dependencies:List<Dependency>,val origins:List<String>,val artifact:String,val hash:String,val size:Int,val unified:Boolean=false,val minPolicy:Long=0,val standalone:Boolean=false) {
+    data class Module(val id:String,val version:String,val type:String,val name:String,val minApp:Int,val minSdk:Int,val entry:String,val site:JSONObject?,val dependencies:List<Dependency>,val origins:List<String>,val artifact:String,val hash:String,val size:Int,val unified:Boolean=false,val minPolicy:Long=0,val standalone:Boolean=false,val extensionDeclaration:String?=null) {
+        internal val serviceContract = PluginServiceContract.parse(extensionDeclaration?.let(::JSONObject))
         internal val repositorySchema get()=when{type=="iptv"->IPTV_SCHEMA;standalone->3;unified->2;else->1}
         internal val embeddedPlayback = site?.let(app.filmmerkezi.tv.core.EmbeddedPlaybackPolicy::fromManifest)
     }
@@ -110,14 +114,11 @@ object UpdateProtocol {
             }
             if(it.has("episodeNumbering"))require(standalone&&it.getString("episodeNumbering") in setOf("seasoned","continuous","mixed"))
             app.filmmerkezi.tv.core.CatalogSection.fromManifest(it)
+            app.filmmerkezi.tv.core.PluginImageHeaders.parse(it)
             if(it.optJSONObject("embeddedPlayback")?.optBoolean("commonNetwork",false)==true)require(unified){"Ortak oynatma izni SDK v2 gerektiriyor"}
             it.optJSONObject("embeddedPlayback")?.let{browser->
-                require((browser.optString("profile") in setOf("browser-hls-v1", "interactive-episode-hls-v1"))==standalone) {
+                require((browser.optString("profile") == "browser-hls-v1")==standalone) {
                     "Tarayıcı profili eklenti SDK sürümüyle uyuşmuyor"
-                }
-                if (browser.optString("profile") == "interactive-episode-hls-v1") {
-                    require(pid == "p018" && positive(o, "minAppVersionCode") >= 52)
-                    app.filmmerkezi.tv.core.EmbeddedPlaybackPolicy.fromManifest(it)
                 }
             }
             if(it.has("browserPlaybackOrigin")) {
@@ -139,7 +140,13 @@ object UpdateProtocol {
         val origins=if(unified)JSONArray()else o.getJSONArray("origins");require(unified||origins.length() in 1..256)
         val allowed=(0 until origins.length()).map{origins.getString(it).also{origin->require(origin.matches(Regex("https://(?:\\*\\.)?[a-z0-9][a-z0-9.{}-]+")))}}
         val minPolicy=if(unified)o.getLong("minNetworkPolicyRevision").also{require(it>0)}else 0
-        return Module(pid,v,type,text(o.getString("name")),positive(o,"minAppVersionCode"),positive(o,"minSdk"),entry,site,dependencies,allowed,p,hash(a.getString("sha256")),size,unified,minPolicy,standalone)
+        if (o.has("extensionApi")) {
+            require(standalone) { "Hizmet sözleşmesi bağımsız eklenti gerektirir" }
+            PluginServiceContract.parse(o.getJSONObject("extensionApi")).also {
+                it.requireSupported(PluginServiceContract.hostServices)
+            }
+        }
+        return Module(pid,v,type,text(o.getString("name")),positive(o,"minAppVersionCode"),positive(o,"minSdk"),entry,site,dependencies,allowed,p,hash(a.getString("sha256")),size,unified,minPolicy,standalone,o.optJSONObject("extensionApi")?.toString())
     }
     data class Release(val code:Int,val name:String,val minSdk:Int,val url:String,val size:Int,val hash:String,val certificate:String,val notes:String)
     fun release(bytes:ByteArray):Release {

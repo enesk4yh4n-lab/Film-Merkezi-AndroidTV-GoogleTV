@@ -16,15 +16,16 @@ internal object PlaybackHttpPolicy {
     private const val SMALL_PROGRESSIVE_HEAP_BYTES = 32L * 1024 * 1024
 
     internal fun mediaTransport(source:JSONObject,base:OkHttpClient,apiLevel:Int,heapBytes:Long=Long.MAX_VALUE):OkHttpClient {
-        val host=source.optString("url").toHttpUrlOrNull()?.host.orEmpty()
-        val youtube=source.optJSONArray("playbackRequirements")?.let{a->(0 until a.length()).any{a.optString(it)=="youtube"}}==true
-        // Nougat media transfers stalled over HTTP/2 in the device regression.
-        // The codec/quality inventory is unchanged; cookies and the pool remain shared.
-        val legacyYoutube=apiLevel<=25&&youtube&&(host=="googlevideo.com"||host.endsWith(".googlevideo.com"))
+        val requirements=source.optJSONArray("playbackRequirements")
+        val requestedHttp1=requirements?.let{a->(0 until a.length()).any{
+            val value=a.optString(it)
+            value=="http1"||Regex("http1-api-max-([0-9]{2,3})").matchEntire(value)?.groupValues?.get(1)
+                ?.toIntOrNull()?.takeIf{maximum->maximum in 23..100}?.let{maximum->apiLevel<=maximum}==true
+        }}==true
         // Large progressive files can exhaust a small heap in the HTTP/2 receive buffer
         // while the extractor is simultaneously building its sample index.
         val constrainedMp4=heapBytes in 1..SMALL_PROGRESSIVE_HEAP_BYTES && source.optString("type").equals("mp4",true)
-        return if(legacyYoutube||constrainedMp4)
+        return if(requestedHttp1||constrainedMp4)
             base.newBuilder().protocols(listOf(Protocol.HTTP_1_1)).build()else base
     }
     fun client(source: JSONObject, base: OkHttpClient, selected: (String) -> Unit): OkHttpClient {
@@ -51,7 +52,7 @@ internal object PlaybackHttpPolicy {
             .addNetworkInterceptor{chain->chain.proceed(scoped(chain.request()))}.build()
         val requirements=source.optJSONArray("playbackRequirements")
         val declared=requirements?.let{a->(0 until a.length()).any{a.optString(it)=="http-referer-from-subtitles"}}==true
-        if (!declared&&!source.optString("id").startsWith("rapidrame-")) return transport
+        if (!declared) return transport
         val original = source.optString("referer").toHttpUrlOrNull() ?: return transport
         val url = source.optString("url").toHttpUrlOrNull() ?: return transport
         fun cdn(host: String) = host==url.host

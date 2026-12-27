@@ -50,7 +50,9 @@ internal object Posters {
         if(!app.filmmerkezi.tv.settings.SettingsRepository.get(view.context).value.showPosters){clear(view);return}
         fun model(candidate:Card?)=candidate?.poster?.takeIf{it.startsWith("https://")}?.let{
             val site=Sites.get(candidate.ref.siteId)
-            GlideUrl(app.filmmerkezi.tv.core.SiteAddresses.rebase(it,site),LazyHeaders.Builder().addHeader("Referer",site.base+"/").build())
+            val headers=LazyHeaders.Builder().addHeader("Referer",site.base+"/")
+            Sites.imageHeaders(site.id).forEach{(name,value)->headers.setHeader(name,value)}
+            GlideUrl(app.filmmerkezi.tv.core.SiteAddresses.rebase(it,site),headers.build())
         }
         val primary=model(card)
         val alternate=card?.let{current->alternatives.firstOrNull{it.ref.id!=current.ref.id&&it.ref.kind==current.ref.kind&&

@@ -15,7 +15,7 @@ import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.io.IOException
 
-/** Bounded metadata only. The existing transport owns cookies, slots and per-call cancellation. */
+/** Historical fixture adapter. Production YouTube resolution belongs to component-youtube. */
 class NewPipeYoutube(private val network:WebTransport):YoutubeResolver {
     companion object {
         private val gate=Mutex() // NewPipe.init installs a process-global Downloader.

@@ -25,7 +25,7 @@ class PluginCatalog(state:JSONObject,repositories:List<JSONObject>,indices:Map<S
     val enabledRepositories=repositories.filter{it.optBoolean("enabled",true)}.map{it.getString("key")}.toSet()
     val plugins=repositories.flatMap{repo->
         val repository=repo.getString("key");val fp=repo.getString("fingerprint")
-        indices[repository]?.packages.orEmpty().filter{UpdateProtocol.isInstallable(it.type)}.groupBy{it.id}.values.map{versions->
+        indices[repository]?.packages.orEmpty().filter{UpdateProtocol.isInstallable(it.type)&&indices[repository]?.packageStates?.get(it.id)?.blocks(it.version)!=true}.groupBy{it.id}.values.map{versions->
             val entry=versions.maxWithOrNull{a,b->UpdateProtocol.compare(a.version,b.version)}!!;val key="$fp/${entry.id}"
             val updates=managedUpdates(active[key],active,indices[repository],appCode)
             CatalogPlugin(key,repository,repo.getString("name"),entry,repo.optBoolean("enabled",true),active[key],prepared[key],appCode,

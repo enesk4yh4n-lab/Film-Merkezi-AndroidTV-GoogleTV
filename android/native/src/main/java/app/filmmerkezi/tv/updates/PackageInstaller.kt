@@ -20,6 +20,7 @@ class PackageInstaller(private val manager:DistributionManager) {
         val raw=manager.transport.bytes(base+e.manifest);require(UpdateProtocol.sha(raw)==e.hash){"Manifest özeti eşleşmiyor"}
         val sig=signature.await().toString(Charsets.US_ASCII)
         UpdateProtocol.verify(raw,sig,repo.getString("publicKey"));val m=UpdateProtocol.module(raw)
+        require(PackageAvailability.decisions(repo)[m.id]?.blocks(m.version)!=true) { "${m.id.uppercase()} yayından kaldırıldı" }
         require(schema==m.repositorySchema){"Paket ve depo SDK biçimi uyuşmuyor"}
         CommonPolicyRuntime.validate(repo,m)
         if(m.standalone)require(m.dependencies.all{it.publisher==repo.getString("fingerprint")}){"Yönetilen bileşen aynı yayıncıya ait olmalı"}
@@ -34,7 +35,8 @@ class PackageInstaller(private val manager:DistributionManager) {
         val snapshot=manager.store.snapshot()
         val repositories=snapshot.getJSONObject("repositories")
         val all=repositories.keys().asSequence().map(repositories::getJSONObject).filter{it.optBoolean("enabled",true)}
-            .flatMap{repo->val index=manager.index(repo);index.packages.asSequence().map{IndexedEntry(repo,it,index.schema)}}.toList()
+            .flatMap{repo->val index=manager.index(repo);index.packages.asSequence()
+                .filter{index.packageStates[it.id]?.blocks(it.version)!=true}.map{IndexedEntry(repo,it,index.schema)}}.toList()
         val existing=snapshot.optJSONObject("pending")?:snapshot.getJSONObject("packages")
         val verified=mutableMapOf<IndexedEntry,Candidate>()
         val combined=linkedMapOf<String,Candidate>()
@@ -286,6 +288,7 @@ class PackageInstaller(private val manager:DistributionManager) {
     }}
     suspend fun clearPending(){manager.store.commit{it.remove("pending")}}
     fun collectGarbage(){
+        PluginGenerationStore(manager.store.directory).reap()
         val state=manager.store.snapshot();val referenced=mutableSetOf<String>()
         for(name in listOf("packages","pending","previous","installJob")){val set=state.optJSONObject(name)?:continue;set.keys().forEach{referenced.add(set.getJSONObject(it).getString("artifact")+".jar")}}
         File(manager.store.directory,"objects").listFiles().orEmpty().filter{it.isFile&&it.name !in referenced&&(it.name.matches(Regex("[a-f0-9]{64}\\.jar"))||it.name.matches(Regex("download-[a-f0-9]{64}\\.jar")))}.forEach{require(it.delete()){"Kullanılmayan paket temizlenemedi"}}

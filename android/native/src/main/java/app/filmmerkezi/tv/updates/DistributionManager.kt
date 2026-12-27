@@ -240,7 +240,7 @@ class DistributionManager internal constructor(private val context:Context,val t
         val installed=store.snapshot().getJSONObject("packages")
         return repositories().filter{it.optBoolean("enabled",true)}.sumOf{repo->index(repo).packages.groupBy{it.id}.count{(id,rows)->
             val current=installed.optJSONObject(repo.getString("fingerprint")+"/"+id)?.let{UpdateProtocol.module(it.getString("manifest").toByteArray())}
-            current!=null&&rows.any{it.minApp<=installedCode&&UpdateProtocol.compare(it.version,current.version)>0}
+            current!=null&&rows.any{it.minApp<=installedCode&&index(repo).packageStates[it.id]?.blocks(it.version)!=true&&UpdateProtocol.compare(it.version,current.version)>0}
         }}
     }
     suspend fun setRepositoryEnabled(key:String,enabled:Boolean){store.commit{it.getJSONObject("repositories").getJSONObject(key).put("enabled",enabled)}}
@@ -290,6 +290,7 @@ class DistributionManager internal constructor(private val context:Context,val t
             require(old==null||old.getString("id")==id){"Yayıncı depo kimliği değişti"}
             require(old==null||(probe.index.schema==UpdateProtocol.IPTV_SCHEMA)==(index(old).schema==UpdateProtocol.IPTV_SCHEMA)){"Depo türü değiştirilemez"}
             require(old==null||probe.index.schema>=index(old).schema){"Eski depo paket biçimi reddedildi"}
+            old?.let{PackageAvailability.requireContinuity(index(it).packageStates,probe.index.packageStates)}
             require(old==null||probe.index.revision>=old.getInt("revision")){"Eski depo revizyonu reddedildi"}
             if(old!=null&&probe.index.revision==old.getInt("revision"))require(old.getString("indexHash")==UpdateProtocol.sha(probe.raw)){"Depo revizyonu çelişiyor"}
             val versions=old?.optJSONObject("versionHashes")?:JSONObject()
@@ -302,6 +303,7 @@ class DistributionManager internal constructor(private val context:Context,val t
         val saved=store.snapshot()
         val modules=saved.getJSONObject("packages").let{set->set.keys().asSequence().filter{set.getJSONObject(it).optBoolean("enabled",true)}.map{UpdateProtocol.module(set.getJSONObject(it).getString("manifest").toByteArray())}.toList()}
         CommonPolicyRuntime.register(saved,modules)
+        ModuleRuntime.refreshAvailability(saved)
     }
     suspend fun refresh(repoKey:String){val old=repositories().single{it.getString("key")==repoKey};val checking=RepositoryCheck(repoKey,old.getString("name"),CheckState.CHECKING)
         state.update{it.copy(repositoryChecks=it.repositoryChecks+(repoKey to checking))}

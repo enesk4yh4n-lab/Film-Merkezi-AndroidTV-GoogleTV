@@ -92,7 +92,8 @@ internal object EmbeddedHlsPlayback {
                     listOf("player", "script", "api", "media").any { use ->
                         app.filmmerkezi.tv.NetworkPermissionGate.allows(target.toString(), use)
                     }
-            },trace, post, page, recipe.script.takeIf { post != null })
+            },trace, post, page, recipe.script.takeIf { post != null },
+                baseClient=app.filmmerkezi.tv.LegacyTls.configure(context.applicationContext,okhttp3.OkHttpClient.Builder()).build())
         }
         val cover = FrameLayout(context)
         val loading = ClassicUi.text(context, context.getString(R.string.tv_embedded_preparing), 19f).apply {

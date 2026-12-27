@@ -857,6 +857,7 @@ internal fun applyPlayerSettings()=playbackSettings.applyPlayerSettings()
         else{updateNotices?.close();updateNotices=null}
     }
     internal fun noticePopupForTest()=updateNotices?.popupForTest()
+    internal fun withdrawalPopupForTest()=updateNotices?.withdrawalForTest()
     internal fun settingsDialogForTest()=settingsScreen?.dialogForTest()
     internal fun updateCenterForTest()=settingsScreen?.updateCenterForTest()
     internal fun playerNoticeForTest()=playerNotice?.text?.toString().orEmpty()

@@ -1,6 +1,8 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 
 val isolatedQa = providers.gradleProperty("qaIsolated").orNull == "true"
+val sdkAcceptance = providers.gradleProperty("qaSdkAcceptance").orNull == "true"
+require(!sdkAcceptance || isolatedQa) { "qaSdkAcceptance requires qaIsolated=true" }
 val defaultAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
 val qaAbi = providers.gradleProperty("qaAbi").orNull
 val qaVersionCode = providers.gradleProperty("qaVersionCode").orNull?.toInt()
@@ -20,16 +22,17 @@ android {
         applicationId = if(releaseQa) "app.filmmerkezi.tv.qa.iptv.release" else if(iptvQa) "app.filmmerkezi.tv.qa.iptv" else if(isolatedQa) "app.filmmerkezi.tv.qa" else "app.filmmerkezi.tv"
         minSdk = 23
         targetSdk = 36
-        versionCode = if(providers.gradleProperty("migrationBuild").orNull=="true")35 else qaVersionCode ?: 59
+        versionCode = if(providers.gradleProperty("migrationBuild").orNull=="true")35 else qaVersionCode ?: 60
         versionName = if(providers.gradleProperty("migrationBuild").orNull=="true") "0.11.5" else providers.gradleProperty("qaLabel").orNull?.let{
             require(it.matches(Regex("[a-z][a-z0-9-]{0,39}"))){"Invalid local QA label"};"local-$it"
-        }?:"1.0.2"
+        }?:"2.0.0"
         buildConfigField("boolean","MIGRATION",(providers.gradleProperty("migrationBuild").orNull=="true").toString())
         ndk { abiFilters += if(qaAbi == null) defaultAbis else listOf(qaAbi) }
         testInstrumentationRunner = if(providers.gradleProperty("distributionProbe").orNull=="true") "app.filmmerkezi.tv.updates.DistributionProbeRunner" else if(providers.gradleProperty("frameworkProbe").orNull=="true") "app.filmmerkezi.tv.probe.PreservationProbe" else "androidx.test.runner.AndroidJUnitRunner"
     }
     sourceSets.getByName("main").java.srcDir("../shared/src")
     buildFeatures { buildConfig=true }
+    if(sdkAcceptance)testBuildType="release"
     sourceSets.getByName("main").java.srcDir("../sharedCatalog/src")
     sourceSets.getByName("main").res.srcDir("../shared/res")
     sourceSets.getByName("test").java.srcDir("../shared/test")
@@ -46,8 +49,12 @@ android {
         getByName("release") {
             isMinifyEnabled = true; isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if(sdkAcceptance) {
+                testProguardFiles("proguard-test.pro")
+                proguardFiles("proguard-qa-host.pro")
+            }
             // Distribution keys stay outside Gradle, the checkout and CI.
-            signingConfig = null
+            signingConfig = if(sdkAcceptance)signingConfigs.getByName("debug") else null
         }
     }
     compileOptions {
@@ -91,7 +98,12 @@ dependencies {
         if(providers.gradleProperty("migrationBuild").orNull=="true")runtimeOnly(project(":addonRuntime"))
     }
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
+    if(providers.gradleProperty("migrationBuild").orNull=="true") {
+        implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
+    } else {
+        testImplementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
+        androidTestImplementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
+    }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("org.jsoup:jsoup:1.23.2")

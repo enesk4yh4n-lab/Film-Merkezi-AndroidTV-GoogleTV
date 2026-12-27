@@ -54,6 +54,7 @@ object SiteAddresses {
     }
     fun userAgent(url:HttpUrl):String {
         val original=Sites.all.firstOrNull{site->url.host in hosts(site)}
-        return original?.let{app.filmmerkezi.tv.SiteHttpPolicy.forProvider(it.id)}?:app.filmmerkezi.tv.SiteHttpPolicy.defaultUserAgent(url)
+        return original?.let{site->Sites.imageHeaders(site.id).entries.firstOrNull{it.key.equals("User-Agent",true)}?.value
+            ?:app.filmmerkezi.tv.SiteHttpPolicy.forProvider(site.id)}?:app.filmmerkezi.tv.SiteHttpPolicy.defaultUserAgent(url)
     }
 }
