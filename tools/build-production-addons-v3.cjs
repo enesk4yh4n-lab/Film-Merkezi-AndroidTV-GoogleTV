@@ -5,7 +5,7 @@ const {validateJar,hash}=require('./android-distribution.cjs');
 const args={};for(let i=2;i<process.argv.length;i+=2){if(!process.argv[i].startsWith('--')||!process.argv[i+1])throw Error('Expected --option value');args[process.argv[i].slice(2)]=process.argv[i+1];}
 for(const k of ['repository','out','key','artifact','min-app','expected-revision','component-artifact','component-version'])if(!args[k])throw Error('Missing --'+k);
 const root=path.resolve(__dirname,'..'),repo=fs.realpathSync(args.repository),baseline=path.join(repo,'v3'),out=path.resolve(args.out),keyPath=fs.realpathSync(args.key);
-const reports=fs.realpathSync(path.join(root,'reports'));
+const reports=fs.realpathSync(path.join(root,'tools/Derleme ve Deneme Çıktıları/Test ve Doğrulama'));
 if(path.dirname(out)!==reports||fs.existsSync(out))throw Error('Use a fresh direct reports child');
 for(const dir of [root,repo])if(keyPath.toLowerCase().startsWith(dir.toLowerCase()+path.sep))throw Error('Publisher key must be outside repositories');
 const minApp=Number(args['min-app']),expectedRevision=Number(args['expected-revision']);

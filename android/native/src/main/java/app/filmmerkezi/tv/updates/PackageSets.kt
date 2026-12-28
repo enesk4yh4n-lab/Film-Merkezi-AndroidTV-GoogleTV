@@ -63,6 +63,7 @@ object PackageSets {
             m
         }
         val siteIds=modules.values.filter{it.type=="site"}.map{it.site!!.getString("id")}
+        require(modules.values.distinctBy{it.hash}.sumOf{it.size.toLong()}<=64L*1024*1024){"Kurulu eklenti takımı 64 MiB sınırını aşıyor"}
         require(siteIds.distinct().size==siteIds.size){"İki eklenti aynı site kimliğini kullanıyor"}
         modules.forEach { (key,m) -> m.dependencies.forEach { d ->
             val dependency=modules[d.publisher+"/"+d.id]

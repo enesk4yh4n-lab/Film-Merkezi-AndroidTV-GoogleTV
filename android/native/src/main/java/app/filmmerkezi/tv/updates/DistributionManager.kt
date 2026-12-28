@@ -38,6 +38,7 @@ class DistributionManager internal constructor(private val context:Context,val t
     internal val pluginInstall=installRun.asStateFlow()
     @Volatile internal var restartPromptShown=false
     @Volatile private var unrecordedInstall:List<PackageInstaller.Candidate>?=null
+    @Volatile private var repairRedownload=false
     private val operation=Mutex()
     private var foregroundJob:Job?=null
     private var apkJob:Job?=null
@@ -61,11 +62,77 @@ class DistributionManager internal constructor(private val context:Context,val t
             val installer=PackageInstaller(this@DistributionManager)
             var failure:UpdateProblem?=null
             try{
-                if(toRecord!=null){installer.beginJob(toRecord);unrecordedInstall=null}
-                installer.downloadJob{step->installRun.update{it.copy(step=step)}}
+                operation.withLock {
+                    if(toRecord!=null){installer.beginJob(toRecord);unrecordedInstall=null}
+                    installer.downloadJob{step->installRun.update{it.copy(step=step)}}
+                }
             }catch(e:CancellationException){throw e}catch(e:Exception){recordIssue(e);failure=UpdateProblem.classify(e)}
             finally{installRun.value=PluginInstallRun(plannedProviders=if(unrecordedInstall==null)0 else planned,failure=failure)}
         }
+    }
+
+    @Synchronized internal fun startPluginRepair(redownload:Boolean=repairRedownload,canChange:()->Boolean) {
+        if(installRun.value.busy)return
+        repairRedownload=redownload
+        restartPromptShown=false
+        installRun.value=PluginInstallRun(busy=true,repair=true)
+        scope.launch {
+            var failure:UpdateProblem?=null
+            var planned=0
+            try {
+                operation.withLock {
+                    check(withContext(Dispatchers.Main){canChange()}){"Önce oynatmayı kapatın"}
+                    check(store.failure==null){store.failure.orEmpty()}
+                    val installer=PackageInstaller(this@DistributionManager)
+                    val snapshot=store.snapshot()
+                    if(snapshot.has("pluginRepair")&&snapshot.has("installJob")) {
+                        planned=installer.jobSummary().total
+                    } else {
+                        val selection=PluginRepairState.selection(snapshot)
+                        require(selection.length()>0){"Yeniden kurulacak eklenti bulunamadı"}
+                        planned=selection.length()
+                        installRun.update{it.copy(plannedProviders=planned)}
+                        val repoKeys=(0 until selection.length()).map{selection.getJSONObject(it).getString("repo")}.distinct()
+                        for(repoKey in repoKeys)refresh(repoKey)
+                        val requests=installer.repairRequests(selection)
+                        require(requests.isNotEmpty()){"Seçili eklentilerin tamamı yayından kaldırılmış; yeniden kurulacak paket yok"}
+                        planned=requests.size
+                        installRun.update{it.copy(plannedProviders=planned)}
+                        val plan=installer.planBatch(requests,"Eklentiler için ortak uyumlu sürüm bulunamadı",reinstall=true)
+                        check(withContext(Dispatchers.Main){canChange()}){"Önce oynatmayı kapatın"}
+                        installer.beginRepairJob(plan,selection,requests,redownload)
+                    }
+                    unrecordedInstall=null
+                    installer.downloadJob{step->installRun.update{it.copy(step=step,plannedProviders=planned)}}
+                }
+            } catch(e:CancellationException) { throw e }
+            catch(e:Exception) { recordIssue(e);failure=UpdateProblem.classify(e) }
+            finally { installRun.value=PluginInstallRun(plannedProviders=planned,failure=failure,repair=true) }
+        }
+    }
+
+    internal suspend fun inspectPlugins():List<String> = withContext(Dispatchers.IO) {
+        val problems=mutableListOf<String>()
+        store.failure?.let{problems.add(it)}
+        val snapshot=store.snapshot()
+        runCatching{PackageSets.validate(snapshot,snapshot.getJSONObject("packages"),installedCode,Build.VERSION.SDK_INT)}
+            .onFailure{problems.add(it.message?:"Eklenti takımı doğrulanamadı")}
+        val installed=snapshot.getJSONObject("packages")
+        for(key in installed.keys()) {
+            runCatching {
+                val record=installed.getJSONObject(key)
+                val module=UpdateProtocol.module(record.getString("manifest").toByteArray(Charsets.UTF_8))
+                val file=File(store.directory,"objects/${module.hash}.jar")
+                require(file.isFile&&file.length()==module.size.toLong()&&UpdateProtocol.sha(file.readBytes())==module.hash){"${module.id.uppercase()} dosyası eksik veya bozuk"}
+                val repo=snapshot.getJSONObject("repositories").getJSONObject(record.getString("repo"))
+                if(index(repo).schema>module.repositorySchema)problems.add("${module.id.uppercase()} eski eklenti biçimini kullanıyor")
+            }.onFailure{problems.add(it.message?:"Eklenti kaydı okunamadı")}
+        }
+        if(snapshot.has("installJob"))problems.add("Tamamlanmayı bekleyen eklenti kurulumu var")
+        if(snapshot.has("pending")||store.restartRequired)problems.add("Uygulanmayı bekleyen eklenti değişiklikleri var")
+        if(snapshot.has("pluginRepair"))problems.add("Eklenti onarımı tamamlanmayı bekliyor")
+        snapshot.optString("runtimeError").takeIf{it.isNotBlank()}?.let(problems::add)
+        problems.distinct()
     }
     val status:StateFlow<DistributionStatus> = state.asStateFlow()
     fun readyApk():File?=state.value.let{v->v.release?.let{release->v.apk?.takeIf{it==apkFile(release)&&it.length()==release.size.toLong()}}}
@@ -291,11 +358,9 @@ class DistributionManager internal constructor(private val context:Context,val t
             require(old==null||(probe.index.schema==UpdateProtocol.IPTV_SCHEMA)==(index(old).schema==UpdateProtocol.IPTV_SCHEMA)){"Depo türü değiştirilemez"}
             require(old==null||probe.index.schema>=index(old).schema){"Eski depo paket biçimi reddedildi"}
             old?.let{PackageAvailability.requireContinuity(index(it).packageStates,probe.index.packageStates)}
-            require(old==null||probe.index.revision>=old.getInt("revision")){"Eski depo revizyonu reddedildi"}
-            if(old!=null&&probe.index.revision==old.getInt("revision"))require(old.getString("indexHash")==UpdateProtocol.sha(probe.raw)){"Depo revizyonu çelişiyor"}
-            val versions=old?.optJSONObject("versionHashes")?:JSONObject()
-            old?.let{index(it).packages.forEach{e->versions.put(e.id+"@"+e.version,e.hash)}}
-            probe.index.packages.forEach{e->val versionKey=e.id+"@"+e.version;require(!versions.has(versionKey)||versions.getString(versionKey)==e.hash){"Aynı paket sürümünün içeriği değiştirilemez"};versions.put(versionKey,e.hash)}
+            val previousIndex=old?.let(::index)
+            RepositoryTransition.requireRevision(previousIndex,probe.index,old?.optString("indexHash").orEmpty(),UpdateProtocol.sha(probe.raw))
+            val versions=RepositoryTransition.versions(previousIndex,probe.index,old?.optJSONObject("versionHashes"))
             repos.put(repoKey,JSONObject().put("key",repoKey).put("id",id).put("name",probe.index.name).put("fingerprint",fp).put("publicKey",probe.index.publicKey).put("url",probe.url).put("enabled",old?.optBoolean("enabled",true)?:true).put("revision",probe.index.revision).put("indexHash",UpdateProtocol.sha(probe.raw)).put("index",probe.raw.toString(Charsets.UTF_8)).put("signature",probe.signature).put("versionHashes",versions))
             if(policyRecord!=null)repos.getJSONObject(repoKey).put("networkPolicy",policyRecord)
             if(probe.index.schema==UpdateProtocol.IPTV_SCHEMA)repos.getJSONObject(repoKey).put("iptvRepository",true)
@@ -303,7 +368,7 @@ class DistributionManager internal constructor(private val context:Context,val t
         val saved=store.snapshot()
         val modules=saved.getJSONObject("packages").let{set->set.keys().asSequence().filter{set.getJSONObject(it).optBoolean("enabled",true)}.map{UpdateProtocol.module(set.getJSONObject(it).getString("manifest").toByteArray())}.toList()}
         CommonPolicyRuntime.register(saved,modules)
-        ModuleRuntime.refreshAvailability(saved)
+        runCatching{ModuleRuntime.refreshAvailability(saved)}.onFailure(::recordIssue)
     }
     suspend fun refresh(repoKey:String){val old=repositories().single{it.getString("key")==repoKey};val checking=RepositoryCheck(repoKey,old.getString("name"),CheckState.CHECKING)
         state.update{it.copy(repositoryChecks=it.repositoryChecks+(repoKey to checking))}

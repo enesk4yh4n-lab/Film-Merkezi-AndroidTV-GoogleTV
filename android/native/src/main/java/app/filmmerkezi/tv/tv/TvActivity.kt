@@ -497,7 +497,7 @@ internal var firstContent:View?=null
     internal fun statusTile(message:Int,action:String="retry")=TvTile("status:$action",getString(message),action=action)
     internal fun shown(items:List<UnifiedItem>)=CatalogPresentation.project(items,settings.value.catalog())
     internal fun tiles(items:List<UnifiedItem>)=items.map{TvTile(it.displayKey.ifBlank{it.identity},ContentIdentity.displayTitle(it.card)+(if(it.displayKey.isNotBlank())"  ·  "+catalogPluginCode(it.card.ref.siteId) else ""),it)}
-    internal fun libraryTile(record:LibraryRecord)=TvPolicy.tile(record.card,record.positionMs,record.durationMs)
+    internal fun libraryTile(record:LibraryRecord)=TvPolicy.tile(record.card,record.positionMs,record.durationMs).copy(key=record.identity)
     private fun catalog() {
         val collections=current.screen==TvScreen.DISCOVER
         classicHeading(getString(if(collections)R.string.fm_collections else if(current.screen==TvScreen.SERIES)R.string.tv_series else if(current.screen==TvScreen.ANIMATION)R.string.catalog_animation else if(current.screen==TvScreen.DRAMA_SHORT)R.string.catalog_drama_short else R.string.tv_movies),!collections&&current.screen.section==null)

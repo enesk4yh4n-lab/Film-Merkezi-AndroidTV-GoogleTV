@@ -40,7 +40,7 @@ class IdentitySnapshotTest {
             result.put(JSONObject().put("query",row.getString("query")).put("expectedGroups",expected.size).put("actualGroups",groups.size).put("groups",org.json.JSONArray(groups.map{org.json.JSONArray(it.toList())})).put("missingPairs",(want-got).size).put("extraPairs",(got-want).size).put("extra",org.json.JSONArray((got-want).toList())).put("missing",org.json.JSONArray((want-got).toList())).put("missingTizen",org.json.JSONArray((tizenPairs-got).toList())).put("missingTizenDetails",missingTizenDetails))
         }
         val output=JSONObject().put("reference","Tizen 2.1.23 v7 compared with historical Android snapshot; known reviewed historical exceptions retained").put("queries",result).put("missingPairs",missing).put("extraPairs",wrong).put("missingTizenPairs",missedTizen).put("unreviewedPairs",extraUnreviewed)
-        val file:File=File("../../reports/merge-research/tizen-reference-after.json")
+        val file:File=File("../../tools/Derleme ve Deneme Çıktıları/Test ve Doğrulama/merge-research/tizen-reference-after.json")
         file.parentFile?.mkdirs();file.writeText(output.toString(2))
         assertEquals(6,cases.length())
         assertEquals("missed Tizen matches",0,missing)

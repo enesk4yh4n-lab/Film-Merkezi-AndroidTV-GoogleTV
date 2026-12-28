@@ -72,13 +72,7 @@ Desteklenen alan adı biçimleri [ortak politika sözleşmesinde](ortak-ag-polit
 
 ## Üretim paketi hazırlama
 
-Üretim üreticisi uygulama kodunu ve yayıncı anahtarını doğrular; v2 imzalı paketlerini mevcut eklenti deposuna yazmadan, `reports/` altındaki yeni yerel klasöre hazırlar:
-
-```text
-node tools/build-production-addons-v2.cjs --key <depo-disinda>/publisher.pem --out reports/<yeni-yayin-klasoru>
-```
-
-Hazırlanan indeks, manifest, imzalar ve DEX doğrulanıp APK sürümüyle uyumu sınandıktan sonra eklenti deposuna alınır. Yayımlanmış eski paket dosyaları değiştirilmez; yeni imzalı indeks yalnız v2 tek P paketlerini listeler.
+Eski v2 geçiş üreticisi temizlik sırasında kaldırıldı. Bu belge tarihî v2 sözleşmesini açıklar. Güncel paket hazırlama için [Android eklenti SDK sözleşmesini](android-plugin-sdk.md) ve [v3 sözleşmesini](android-plugin-sdk-v3.md) kullanın.
 
 ## Yerel QA
 
@@ -88,4 +82,4 @@ QA üreticisi ayrı anahtar ve izole uygulama kimliğiyle çalışır; resmi yay
 node tools/build-unified-addons.cjs <reports-altinda-yeni-klasor> <depo-disinda-QA-anahtari> <birlesik-runtime-plugin.jar>
 ```
 
-QA indeksi üretim güncelleme merkezinde kullanılmaz. `single-packages/<P-kodu>/source.json` ve `shared/network-policy.source.json` yetkili geliştirme girdileridir. `reports/` envanteri inceleme içindir; QA fixture'ları üretim politikasına dahil edilmez.
+QA indeksi üretim güncelleme merkezinde kullanılmaz. `single-packages/<P-kodu>/source.json` ve `shared/network-policy.source.json` yetkili geliştirme girdileridir. `tools/Derleme ve Deneme Çıktıları/Test ve Doğrulama/` envanteri inceleme içindir; QA fixture'ları üretim politikasına dahil edilmez.

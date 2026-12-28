@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_repair_title">Sorun Giderme</string>
+    <string name="plugin_repair_check">Eklentileri kontrol et</string>
+    <string name="plugin_repair_action">Eklentileri onar</string>
+    <string name="plugin_repair_reset">Eklentileri sıfırla ve yeniden kur</string>
+    <string name="plugin_repair_begin">Başlat</string>
+    <string name="plugin_repair_progress">İşlemi görüntüle</string>
+    <string name="plugin_repair_help">Eklenti dosyalarını ve kurulum durumunu kontrol edin. Onarım, doğrulanmış dosyaları kullanır; sıfırlama paketleri yeniden indirir. Listem, geçmiş, devam konumları, bölüm işaretleri, IPTV listeleri ve ayarlarınız korunur.</string>
+    <string name="plugin_repair_confirm">Kurulu eklentileriniz hatırlanacak ve uyumlu sürümleri yeniden hazırlanacak. Yayından kaldırılan paketler yeniden kurulmaz. Listem, geçmiş, devam konumları, bölüm işaretleri, IPTV listeleri, depolar ve ayarlarınız korunacak. İşlem internet bağlantısı gerektirir. Oynatmayı kapatın.</string>
+    <string name="plugin_repair_healthy">Eklenti dosyalarında ve kurulum kayıtlarında sorun bulunamadı. Bu kontrol sitelerin çevrimiçi durumunu veya video oynatmayı sınamaz.</string>
+</resources>

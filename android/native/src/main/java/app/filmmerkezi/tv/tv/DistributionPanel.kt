@@ -88,6 +88,7 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
         val p=show(s(R.string.updates_title),actionsOnTop=true,home=true)
         val epoch=generation
         p.loading(true)
+        p.update(emptyList(),actions=listOf(ClassicAction("troubleshoot",s(R.string.plugin_repair_title)){troubleshoot()}))
         observer=scope.launch{
             launch {
                 combine(manager.status,manager.apkDownload,manager.store.revision){v,run,_->v to run}.collectLatest{(v,run)->
@@ -125,6 +126,7 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
                     keys.forEach{key->add(pluginRow(key,entries[key],groups[key],catalog.pending||run.busy))}
                 }
                 val actions=buildList{
+                    add(ClassicAction("troubleshoot",s(R.string.plugin_repair_title)){troubleshoot()})
                     if(catalog.updates.size>1)add(ClassicAction("update-all",activity.getString(R.string.hub_update_all_count,catalog.updates.size),!catalog.pending&&!run.busy){
                         installKeys(catalog.updates.map{it.key},::open,"update-all")
                     })
@@ -167,7 +169,7 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
             group!=null->s(R.string.hub_manage)
             else->""
         }
-        val version=if(entry?.update==true&&active!=available)"$active → $available"else active?:available.orEmpty()
+        val version=if(entry?.update==true&&active!=null&&active!=available)"$active → $available"else active?:available.orEmpty()
         return ClassicRow(key,code,listOf(state,version).filter(String::isNotBlank).joinToString(" · "),enabled=action.isNotEmpty(),actionLabel=action)
     }
     fun navigate(route:UpdateRoute){
@@ -248,6 +250,7 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
                         manager.store.commit{it.remove("previous")};technical()
                     }}.setNegativeButton(R.string.tv_cancel,null))})
             }
+            add(R.string.plugin_repair_title to ::troubleshoot)
         }
         val epoch=generation
         view.requestKey("technical")
@@ -258,6 +261,41 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
     private fun notifications(){val p=show(s(R.string.hub_notifications),::technical,"notifications");observer=scope.launch{manager.notices.changes.collectLatest{v->
         p.update(NoticeKind.entries.map{kind->ClassicRow("notice:"+kind.name,s(when(kind){NoticeKind.APPLICATION->R.string.hub_app_notices;NoticeKind.NEW_PLUGINS->R.string.hub_new_notices;NoticeKind.PLUGIN_UPDATES->R.string.hub_plugin_notices}),s(if(kind in v.disabled)R.string.settings_off else R.string.settings_on))},actions=listOf(ClassicAction("reset-notices",s(R.string.hub_reset_notices)){launchWork{manager.notices.update{NoticeState()}}}),message=s(R.string.hub_notice_rules)){key->val kind=NoticeKind.valueOf(key.removePrefix("notice:"));launchWork{manager.notices.update{it.copy(disabled=if(kind in it.disabled)it.disabled-kind else it.disabled+kind)}}}
     }}}
+    private fun troubleshoot(){
+        val p=show(s(R.string.plugin_repair_title),::open,"troubleshoot")
+        observer=scope.launch {
+            combine(manager.pluginInstall,manager.store.revision){run,_->run}.collectLatest { run ->
+                p.loading(run.busy)
+                val rows=if(run.busy)listOf(ClassicRow("repair-progress",s(R.string.plugin_repair_progress)))else listOf(
+                    ClassicRow("repair-check",s(R.string.plugin_repair_check)),
+                    ClassicRow("repair",s(R.string.plugin_repair_action)),
+                    ClassicRow("repair-reset",s(R.string.plugin_repair_reset)))
+                p.update(rows,message=s(R.string.plugin_repair_help)){key->when(key){
+                    "repair-progress"->showInstallJob()
+                    "repair-check"->launchWork {
+                        p.loading(true)
+                        try {
+                            val problems=manager.inspectPlugins()
+                            notice(if(problems.isEmpty())s(R.string.plugin_repair_healthy)else problems.joinToString("\n\n"))
+                        } finally {p.loading(false)}
+                    }
+                    "repair"->confirmRepair(false)
+                    "repair-reset"->confirmRepair(true)
+                }}
+            }
+        }
+    }
+    private fun confirmRepair(redownload:Boolean){
+        if(!idle()||manager.pluginInstall.value.busy)return
+        display(ClassicDialog.Builder(activity).setTitle(if(redownload)R.string.plugin_repair_reset else R.string.plugin_repair_action)
+            .setMessage(R.string.plugin_repair_confirm)
+            .setPositiveButton(R.string.plugin_repair_begin){_,_->
+                if(idle()){
+                    manager.startPluginRepair(redownload){!playing()}
+                    showInstallJob()
+                }
+            }.setNegativeButton(R.string.tv_cancel,null))
+    }
     private fun diagnostics(){val v=manager.status.value;val errors=buildList{
         if(v.appError.isNotBlank())add(s(R.string.updates_application)+": "+v.appError)
         if(v.pluginError.isNotBlank())add(s(R.string.updates_my_plugins)+": "+v.pluginError)
@@ -437,14 +475,17 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
                 else if(!verifying){
                     if(pending)add(ClassicAction("apply",s(R.string.install_apply_restart)){if(idle())ready()})
                     else{
-                        if(!job.complete&&(job.items.isNotEmpty()||run.plannedProviders>0))
-                            add(ClassicAction("retry",s(R.string.setup_install_retry)){if(idle())manager.startPluginInstall()})
+                        if(!job.complete&&(job.items.isNotEmpty()||run.plannedProviders>0||run.repair&&run.failure!=null))
+                            add(ClassicAction("retry",s(R.string.setup_install_retry)){if(idle()){
+                                if(run.repair)manager.startPluginRepair{!playing()}else manager.startPluginInstall()
+                            }})
                         if(job.completed>0)add(ClassicAction("continue",s(if(job.complete)R.string.install_apply_restart else R.string.setup_install_ready)){
                             if(job.complete)restartPrompt()
                             else if(idle())launchWork{withContext(Dispatchers.IO){installer.stageReady()};ready()}
                         })
                     }
                     add(ClassicAction("later",s(R.string.updates_later)){setupInstalled?.invoke()?:open()})
+                    if(run.failure!=null)add(ClassicAction("diagnostics",s(R.string.updates_diagnostics)){diagnostics()})
                     if(job.items.isNotEmpty())add(ClassicAction("cancel",s(R.string.setup_install_discard)){display(ClassicDialog.Builder(activity)
                         .setMessage(R.string.setup_install_discard_confirm).setPositiveButton(android.R.string.ok){_,_->
                             launchWork{withContext(Dispatchers.IO){installer.cancelJob()};setupExit?.invoke()?:open()}

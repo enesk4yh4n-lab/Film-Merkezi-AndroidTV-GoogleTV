@@ -30,5 +30,4 @@
     <string name="ux_episode_previous">Önceki bölüm</string>
     <string name="ux_episode_next">Sonraki bölüm</string>
     <string name="ux_episode_loading">Bölüm hazırlanıyor…</string>
-    <string name="ux_loaded_scope">Sayaçlar yüklenen birleşik sonuçları gösterir.</string>
 </resources>

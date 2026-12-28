@@ -21,4 +21,4 @@ internal class InstallJobSummary(val items:List<InstallJobItem>,private val avai
 
 internal data class InstallJobStep(val key:String,val name:String,val phase:InstallPhase)
 internal data class PluginInstallRun(val busy:Boolean=false,val plannedProviders:Int=0,val step:InstallJobStep?=null,
-    val failure:UpdateProblem?=null)
+    val failure:UpdateProblem?=null,val repair:Boolean=false)

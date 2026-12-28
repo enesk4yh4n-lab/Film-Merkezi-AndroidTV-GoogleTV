@@ -35,7 +35,7 @@ class MergeCorpusTest {
                 .put("mergeMs",(System.nanoTime()-started)/1000000.0).put("checks",checks).put("parseErrors",errors)
                 .put("groups",JSONArray(merged.map{JSONObject().put("card",Contracts.card(it.card)).put("alternatives",JSONArray(it.alternatives.map(Contracts::card)))})))
         }
-        File("../../reports/merge-research/corpus-after.json").writeText(JSONObject().put("queries",report).put("missedWorks",missed).put("crossedWorks",crossed).toString(2))
+        File("../../tools/Derleme ve Deneme Çıktıları/Test ve Doğrulama/merge-research/corpus-after.json").writeText(JSONObject().put("queries",report).put("missedWorks",missed).put("crossedWorks",crossed).toString(2))
         assertEquals("reviewed work remains fragmented; inspect corpus-after.json",0,missed)
         assertEquals("distinct reviewed works merged",0,crossed)
     }

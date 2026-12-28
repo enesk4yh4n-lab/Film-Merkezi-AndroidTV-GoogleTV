@@ -16,7 +16,6 @@
     <string name="setup_install_discard">Cancel installation</string>
     <string name="setup_install_discard_confirm">The pending download list will be discarded. Installed add-ons will stay in place.</string>
     <string name="install_preparing">Preparing installation…</string>
-    <string name="setup_install_applying">Activating add-ons. Film Merkezi will reopen.</string>
     <string name="install_confirm_prepared">Package signatures verified. Confirm to start downloading.</string>
     <string name="install_count">%1$d/%2$d add-ons verified · %3$d%%</string>
     <string name="install_in_progress">Installation in progress</string>
@@ -55,7 +54,6 @@
     <string name="catalog_posters">Show posters</string>
     <string name="catalog_suggestion_site">Suggestion source</string>
     <string name="catalog_suggestion_unselected">No site selected</string>
-    <string name="catalog_paused">Paused (%d min) · Retry now</string>
     <string name="catalog_specials">Specials</string>
     <string name="catalog_special_number">Special episode %d</string>
     <string name="player_goto">Go to time</string>

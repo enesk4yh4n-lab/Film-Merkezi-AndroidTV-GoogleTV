@@ -11,7 +11,7 @@ const initialSiteVersion = '3.0.0';
 const validVersion = /^(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})$/;
 
 function build({ output, keyFile, artifact, minApp, revision, version, ids }) {
-  const reports = fs.realpathSync(path.join(root, 'reports'));
+  const reports = fs.realpathSync(path.join(root, 'tools/Derleme ve Deneme Çıktıları/Test ve Doğrulama'));
   if (fs.realpathSync(path.dirname(output)) !== reports || fs.existsSync(output)) {
     throw new Error('Use a new local reports directory');
   }
@@ -24,12 +24,15 @@ function build({ output, keyFile, artifact, minApp, revision, version, ids }) {
   const publicKey = crypto.createPublicKey(signingKey).export({ type: 'spki', format: 'der' }).toString('base64');
   const production = read(path.join(repository, indexFile));
   if (production.publicKey === publicKey) throw new Error('Use a separate QA key');
-  const allowed = new Set([...production.packages.map(item => item.id), 'p024', 'p025', 'p026']);
+  const allowed = new Set([...production.packages.map(item => item.id), 'p024', 'p025', 'p026', 'c001', 'c002']);
   if (!ids.length || new Set(ids).size !== ids.length || ids.some(id => !allowed.has(id))) {
     throw new Error('Invalid QA package list');
   }
   const sourceSpecs = new Map();
+  const workingScope=read(path.join(root,'docs/eklenti-calisma-kapsami.json'));
+  if(workingScope.schemaVersion!==1||!Array.isArray(workingScope.excluded))throw Error('Review current user scope');
   for (const id of ids) {
+    if(workingScope.excluded.includes(id))throw new Error('Kullanıcı talimatıyla çalışma kapsamı dışında: '+id);
     const spec = read(path.join(repository, 'single-packages', id, 'source.json'));
     if (spec.id !== id) throw new Error('Package source mismatch: ' + id);
     if (spec.retired === true) throw new Error('Package is retired: ' + id);
@@ -68,11 +71,13 @@ function build({ output, keyFile, artifact, minApp, revision, version, ids }) {
     revision: policy.revision,
   };
   const packages = [];
+  let inheritedPackageStates;
   if (process.env.FM_QA_BASE_REPOSITORY) {
     const base = fs.realpathSync(process.env.FM_QA_BASE_REPOSITORY);
     if (path.dirname(base) !== reports) throw new Error('Use a local QA base repository');
     const raw = fs.readFileSync(path.join(base, indexFile));
     const previous = JSON.parse(raw);
+    inheritedPackageStates = previous.packageStates;
     const priorSignature = Buffer.from(fs.readFileSync(path.join(base, indexFile.replace('.json', '.sig')), 'utf8'), 'base64');
     if (previous.id !== 'qa-standalone' || previous.publicKey !== publicKey || previous.schemaVersion !== 3 ||
         previous.revision >= revision || !crypto.verify('sha256', raw, crypto.createPublicKey(signingKey), priorSignature)) {
@@ -114,6 +119,7 @@ function build({ output, keyFile, artifact, minApp, revision, version, ids }) {
       id: componentId, type: 'resolver', name: 'YouTube', schemaVersion: 3, platform: 'android', runtime: 'kotlin-dex-v3',
       sdkMin: 3, sdkMax: 4, minSdk: 23, minAppVersionCode: componentMinApp, minNetworkPolicyRevision: minPolicy,
       version: componentVersion, entryClass: 'app.filmmerkezi.addon.YoutubeComponent', dependencies: [],
+      extensionApi:{version:1,requires:{network:1,media:1}},
       artifact: { path: prefix + 'plugin.jar', size: youtubeJar.length, sha256: sha(youtubeJar) },
     });
     packages.push({ id: componentId, version: componentVersion, name: 'YouTube', type: 'resolver', manifest: manifest.path,
@@ -138,8 +144,11 @@ function build({ output, keyFile, artifact, minApp, revision, version, ids }) {
     }
     const prefix = 'packages/' + id + '/' + version + '/';
     write(prefix + 'plugin.jar', jar);
+    const sections=Object.keys(site.catalogSections||{});
+    const extensionApi={...spec.extensionApi,version:1,requires:{...spec.extensionApi?.requires,network:1,media:1},
+      ...(sections.length?{operations:{...spec.extensionApi?.operations,'catalog.section':35000},catalogSections:sections}:{})};
     const manifest = sign(prefix + 'manifest.json', {
-      ...spec, site, schemaVersion: 3, platform: 'android', runtime: 'kotlin-dex-v3',
+      ...spec, site, extensionApi, schemaVersion: 3, platform: 'android', runtime: 'kotlin-dex-v3',
       sdkMin: 3, sdkMax: 4, minAppVersionCode: minApp, version,
       entryClass: 'app.filmmerkezi.addon.StandaloneEntry', dependencies: youtubeSites.has(id) ? [managedYoutube] : [],
       artifact: { path: prefix + 'plugin.jar', size: jar.length, sha256: sha(jar) },
@@ -150,12 +159,13 @@ function build({ output, keyFile, artifact, minApp, revision, version, ids }) {
   packages.sort((a, b) => a.id.localeCompare(b.id));
   sign(indexFile, { schemaVersion: 3, platform: 'android', runtime: 'kotlin-dex-v3',
     id: 'qa-standalone', name: 'Film Merkezi bağımsız eklenti QA', publicKey, revision, networkPolicy, packages,
+    ...(inheritedPackageStates ? { packageStates: inheritedPackageStates } : {}),
     ...(process.env.FM_QA_PUBLIC_LIVE_MEDIA === '1' ? { publicLiveMedia: true } : {}) });
   console.log('QA repository:', packages.map(item => item.id).join(', '), 'index', revision, 'policy', policy.revision);
 }
 
 const [output, keyFile, artifact, app, rev, ...siteArguments] = process.argv.slice(2);
 if (!siteArguments.length) throw new Error('Usage: node tools/build-standalone-qa.cjs <new reports directory> <QA key> <plugin.jar> <min app code> <revision> [site version, default 3.0.0] <P code> ...');
-const version = /^p\d{3}$/.test(siteArguments[0]) ? initialSiteVersion : siteArguments.shift();
+const version = /^[pc]\d{3}$/.test(siteArguments[0]) ? initialSiteVersion : siteArguments.shift();
 const ids = siteArguments;
 build({ output, keyFile, artifact, minApp: Number(app), revision: Number(rev), version, ids });

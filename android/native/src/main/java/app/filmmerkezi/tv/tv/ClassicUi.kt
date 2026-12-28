@@ -79,7 +79,7 @@ internal object ClassicUi {
         },FrameLayout.LayoutParams(u(c,26f),-1,Gravity.RIGHT))
         put(button(c,c.getString(R.string.support_action),R.id.tv_support){support()}.apply{
             setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,10.5f).toFloat());setPadding(u(c,7f),0,u(c,7f),0)
-        },776f,14f,62f,24f)
+        },776f,25f,62f,25f)
         put(button(c,c.getString(R.string.classic_options),R.id.tv_nav_about){options()}.apply{
             setTextSize(TypedValue.COMPLEX_UNIT_PX,u(c,11f).toFloat());setPadding(u(c,11f),0,u(c,11f),0)
         },844f,25f,80f,25f)

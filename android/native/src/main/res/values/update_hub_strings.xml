@@ -1,14 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="hub_catalog">Eklenti yükle</string>
-    <string name="hub_installed">Yüklü eklentiler</string>
-    <string name="hub_installed_help">Kurulu siteleri görüntüle, güncelle veya kaldır.</string>
-    <string name="hub_updates">Güncellemeler</string>
-    <string name="hub_management">Yönetim</string>
     <string name="hub_advanced">Gelişmiş</string>
-    <string name="hub_catalog_count">%1$d eklenti mevcut · %2$d yeni</string>
     <string name="hub_summary">%1$d depo · %2$d eklenti mevcut · %3$d yüklü</string>
-    <string name="hub_update_count">%1$d eklenti güncellemesi</string>
     <string name="hub_repository_errors">%1$d depo okunamadı. Kayıtlı sonuçlar gösteriliyor; Yenile ile tekrar deneyebilirsiniz.</string>
     <string name="hub_can_install">Kurulabilir</string>
     <string name="hub_already_installed">Yüklü</string>
@@ -17,7 +11,6 @@
     <string name="hub_deselect">Seçimi kaldır</string>
     <string name="hub_refresh">Yenile</string>
     <string name="hub_selection_changed">Seçilen eklentiler zaten yüklü veya artık kurulabilir değil. Listeyi yeniden inceleyin.</string>
-    <string name="hub_update_all">Eklentileri güncelle</string>
     <string name="hub_finish_install">Kurulumu tamamla</string>
     <string name="hub_install_title">Eklentileri kur</string>
     <string name="hub_install_help">Her eklenti katalog ve oynatma kaynaklarını tek pakette içerir. İşlem tamamlanınca uygulama yeniden açılır.</string>
@@ -33,9 +26,7 @@
     <string name="hub_policy_retry">Tekrar dene</string>
     <string name="hub_repository_errors_short">%1$d depoda bağlantı sorunu</string>
     <string name="hub_confirm_install">Yükle</string>
-    <string name="hub_restart_help">Eklentiler doğrulandı. Yeni eklentileri kullanmak için kurulumu tamamlayıp uygulamayı yeniden açın.</string>
     <string name="hub_update_application">Güncelle</string>
-    <string name="hub_finish_application">Yüklemeye devam et</string>
     <string name="hub_notifications">Bildirimler</string>
     <string name="hub_app_notices">Uygulama güncelleme bildirimleri</string>
     <string name="hub_new_notices">Yeni eklenti bildirimleri</string>

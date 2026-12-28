@@ -9,15 +9,12 @@
     <string name="native_results">%1$d içerik • %2$d site hatası</string>
     <string name="native_detail">Detay ve kaynaklar</string>
     <string name="native_episodes">Bölümler</string>
-    <string name="native_source_loading">Seçilen kaynak çözümleniyor…</string>
     <string name="native_add_list">Listeme ekle</string>
     <string name="native_remove_list">Listemden çıkar</string>
     <string name="native_exit_question">Uygulamadan çıkılsın mı?</string>
     <string name="native_exit">Çık</string>
     <string name="native_no_sources">Bu içerikte desteklenen kaynak seçeneği bulunamadı.</string>
-    <string name="native_source_failed">%1$s: %2$s</string>
     <string name="native_site_error">%1$s — %2$s</string>
     <string name="native_empty">Kayıt bulunamadı.</string>
     <string name="native_saved">Kaydedildi.</string>
-    <string name="native_resume">Kaldığım yerden devam et</string>
 </resources>

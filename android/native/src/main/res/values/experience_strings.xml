@@ -6,7 +6,7 @@
     <string name="fm_clear_new">Yeni bölüm işaretlerini temizle</string>
     <string name="fm_genre">Tür</string><string name="fm_collections">Koleksiyonlar</string><string name="fm_collection">Koleksiyon</string>
     <string name="fm_collection_member">%1$d. %2$s (%3$d)</string>
-    <string name="fm_find_member">Sitelerde bul</string><string name="fm_previous_member">‹ Önceki film</string><string name="fm_next_member">Sonraki film ›</string>
+<string name="fm_previous_member">‹ Önceki film</string><string name="fm_next_member">Sonraki film ›</string>
     <string name="fm_collection_scope">Filmler makaledeki sırayla gösterilir. Eşleşmeyen filmi seçerek sitelerde arayabilirsiniz.</string>
     <string name="fm_filter_scope">Desteklenen filtreler sitelere gönderilir. Diğer alanlar sınırlı taranır; kısmi kapsam sonuçta belirtilir.</string>
     <string name="fm_partial_scope">Kısmi tarama: %1$d site · Sıralama: yüklenen sonuçlar</string>

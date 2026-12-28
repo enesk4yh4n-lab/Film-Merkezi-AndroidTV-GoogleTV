@@ -51,7 +51,8 @@ class PluginInventory(state:JSONObject,private val indices:Map<String,UpdateProt
                 !current.enabled||missing.isNotEmpty()||withdrawnDependency->PluginState.DISABLED
                 latest==null->PluginState.UNLISTED
                 latest.minApp>appCode->PluginState.NEWER_APP_REQUIRED
-                a!=null&&UpdateProtocol.compare(latest.version,a.module.version)>0->PluginState.UPDATE_AVAILABLE
+                a!=null&&(UpdateProtocol.compare(latest.version,a.module.version)>0||
+                    (indices[current.repo]?.schema?:0)>a.module.repositorySchema)->PluginState.UPDATE_AVAILABLE
                 managedUpdates(a,dependencySet,indices[current.repo],appCode).isNotEmpty()->PluginState.UPDATE_AVAILABLE
                 else->PluginState.ACTIVE
             }

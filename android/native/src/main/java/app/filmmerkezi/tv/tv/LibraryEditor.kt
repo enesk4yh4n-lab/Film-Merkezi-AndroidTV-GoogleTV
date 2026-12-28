@@ -73,6 +73,7 @@ internal class LibraryEditor(private val a: TvActivity) {
             }
         }
         var records = emptyMap<String, LibraryRecord>()
+        var historyMembers = emptyMap<String,List<LibraryRecord>>()
         var followed = emptyMap<String, SeriesTracking>()
         var error = ""
         fun redraw() {
@@ -85,7 +86,12 @@ internal class LibraryEditor(private val a: TvActivity) {
                     else {
                         val stored = a.data.records()
                         val rows = if (view == LibraryView.CONTINUE) TvPolicy.continuing(stored) else stored.filter { it.positionMs > 0 }
-                        records = rows.filter { visibility.visible(it, view) }.associateBy { it.identity }
+                        val visible=rows.filter { visibility.visible(it, view) }
+                        if(view==LibraryView.HISTORY) {
+                            val groups=LibraryHistory.groups(visible)
+                            records=groups.associate{it.recent.identity to it.recent}
+                            historyMembers=groups.associate{it.recent.identity to it.members}
+                        }else records=visible.associateBy{it.identity}
                     }
                     if (!panel.showing) return@launch
                     val cards = if (kind == "following") followed.mapValues { it.value.card } else records.mapValues { it.value.card }
@@ -109,8 +115,9 @@ internal class LibraryEditor(private val a: TvActivity) {
                                     undoTarget=6L to ContentIdentity.key(previous.card)
                                 } else {
                                     val record = records.getValue(key)
-                                    val item = a.data.work(record.card)
-                                    val removal = a.data.hideLibrary(view, item.alternatives + record.card, record.playbackUpdatedAt)
+                                    val members=historyMembers[key]?:listOf(record)
+                                    val cards=members.flatMap{member->a.data.work(member.card).alternatives+member.card}.distinct()
+                                    val removal = a.data.hideLibrary(view, cards, members.maxOf{it.playbackUpdatedAt})
                                     undo = { a.data.undoLibrary(removal) }
                                     undoTarget=if(view==LibraryView.CONTINUE)1L to ContentIdentity.key(record.card)else null
                                 }

@@ -5,14 +5,9 @@
     <string name="live_back">Geri</string>
     <string name="live_loading">Yükleniyor…</string>
     <string name="live_empty">IPTV ayarlarından liste ekleyebilir veya Güncelleme Merkezi’nden bir IPTV paketi kurabilirsiniz.</string>
-    <string name="live_all">Tümü</string>
     <string name="live_favourites">Favoriler</string>
-    <string name="live_no_browser">Bu yayın sayfasını açabilecek tarayıcı yok.</string>
-    <string name="live_web_suffix"> · Tarayıcı</string>
-    <string name="live_not_allowed">Bu yayın adresi imzalı ağ izinlerinde bulunmuyor.</string>
     <string name="live_failed">Canlı yayın açılamadı. Tekrar denemek için kanalın üzerinde OK tuşuna basın.</string>
     <string name="live_search">Kanal ara</string>
-    <string name="live_category">Kategori</string>
     <string name="live_source">Kaynak</string>
     <string name="live_channel_sources_count">%1$d kaynak</string>
     <string name="live_all_sources">Tüm kaynaklar</string>
@@ -23,7 +18,6 @@
     <string name="live_hide">Gizle</string>
     <string name="live_unhide">Geri göster</string>
     <string name="live_hidden">Gizlenenler</string>
-    <string name="live_channels">Kanallar</string>
     <string name="live_matches">Maçlar</string>
     <string name="live_settings">IPTV ayarları</string>
     <string name="live_sort">Sırala</string>
@@ -40,14 +34,11 @@
     <string name="live_refresh_failed">Yenileme tamamlanamadı. Kayıtlı liste gösteriliyor.</string>
     <string name="iptv_settings">IPTV</string>
     <string name="iptv_lists">Listeleri yönet</string>
-    <string name="iptv_m3u_lists">M3U / M3U8 listeleri</string>
     <string name="iptv_m3u_lists_help">Adresten, dosyadan veya GitHub’dan liste ekle.</string>
     <string name="iptv_xtream_accounts">Xtream Codes hesapları</string>
     <string name="iptv_xtream_accounts_help">Sunucu ve giriş bilgileriyle canlı kanalları ekle.</string>
     <string name="iptv_add_address">Adresle liste ekle</string>
-    <string name="iptv_github_search">GitHub’da IPTV listesi ara</string>
     <string name="iptv_github_submit">Ara</string>
-    <string name="iptv_github_edit_query">Anahtar kelimeyle ara</string>
     <string name="iptv_github_hint">Türkiye, kanal adı veya anahtar kelime</string>
     <string name="iptv_github_empty">Eşleşen M3U veya M3U8 kanal listesi bulunamadı.</string>
     <string name="iptv_github_failed">GitHub araması tamamlanamadı. Biraz sonra yeniden deneyin.</string>
@@ -98,7 +89,6 @@
     <string name="iptv_select_folder">Klasör seç</string>
     <string name="iptv_select_file">Tek dosya seç</string>
     <string name="iptv_app_files">Uygulama dosyaları</string>
-    <string name="iptv_downloads">İndirilenler</string>
     <string name="iptv_device_storage">Cihazdaki klasörler</string>
     <string name="iptv_source_http">Kaynak sayfası alınamadı · HTTP %1$d</string>
     <string name="iptv_source_prepare_failed">Kaynak sayfası çözümlenemedi. Eklentiyi güncelleyin veya başka kaynak seçin.</string>

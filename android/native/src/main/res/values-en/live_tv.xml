@@ -11,7 +11,6 @@
     <string name="iptv_select_folder">Choose folder</string>
     <string name="iptv_select_file">Choose a file</string>
     <string name="iptv_app_files">App files</string>
-    <string name="iptv_downloads">Downloads</string>
     <string name="iptv_device_storage">Device folders</string>
     <string name="iptv_source_http">Could not load source page · HTTP %1$d</string>
     <string name="iptv_source_prepare_failed">Could not prepare the source page. Update the plug-in or choose another source.</string>
@@ -30,14 +29,9 @@
     <string name="live_back">Back</string>
     <string name="live_loading">Loading…</string>
     <string name="live_empty">Add a list in IPTV settings or install an IPTV package from Update Center.</string>
-    <string name="live_all">All</string>
     <string name="live_favourites">Favourites</string>
-    <string name="live_no_browser">No browser can open this broadcast page.</string>
-    <string name="live_web_suffix"> · Browser</string>
-    <string name="live_not_allowed">This stream is outside the signed network policy.</string>
     <string name="live_failed">Could not open this broadcast. Press OK on the channel to retry.</string>
     <string name="live_search">Search channels</string>
-    <string name="live_category">Category</string>
     <string name="live_source">Source</string>
     <string name="live_channel_sources_count">%1$d sources</string>
     <string name="live_all_sources">All sources</string>
@@ -48,7 +42,6 @@
     <string name="live_hide">Hide</string>
     <string name="live_unhide">Unhide</string>
     <string name="live_hidden">Hidden</string>
-    <string name="live_channels">Channels</string>
     <string name="live_matches">Matches</string>
     <string name="live_settings">IPTV settings</string>
     <string name="live_sort">Sort</string>
@@ -65,14 +58,11 @@
     <string name="live_refresh_failed">Refresh did not finish. Showing the saved list.</string>
     <string name="iptv_settings">IPTV</string>
     <string name="iptv_lists">Manage lists</string>
-    <string name="iptv_m3u_lists">M3U / M3U8 playlists</string>
     <string name="iptv_m3u_lists_help">Add playlists by URL, from a file, or from GitHub.</string>
     <string name="iptv_xtream_accounts">Xtream Codes accounts</string>
     <string name="iptv_xtream_accounts_help">Add live channels using a server and account credentials.</string>
     <string name="iptv_add_address">Add playlist URL</string>
-    <string name="iptv_github_search">Search GitHub for IPTV playlists</string>
     <string name="iptv_github_submit">Search</string>
-    <string name="iptv_github_edit_query">Search by keyword</string>
     <string name="iptv_github_hint">Türkiye, channel name, or keyword</string>
     <string name="iptv_github_empty">No matching M3U or M3U8 channel playlists found.</string>
     <string name="iptv_github_failed">GitHub search could not finish. Try again later.</string>

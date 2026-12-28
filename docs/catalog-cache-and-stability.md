@@ -10,4 +10,4 @@
 - APK devam indirmesinde sunucu tam yanıt verirse eski kısım üzerine baştan yazılır. Geçersiz aralık/416 yanıtı tam indirmeye döner. Kullanıcıya yeniden başlandığı gösterilir; tamamlanan APK boyut, hash, paket ve imza doğrulamasından geçmeden kuruluma hazır sayılmaz.
 - Gömülü WebView sonucu alındığında veya işlem iptal olduğunda zamanlayıcılar, istemci, görünüm ve WebView bırakılır. Tarayıcı video oynatıcısı uygulamanın medya motorunun yerine geçmez.
 
-Ölçümler, komut çıktıları, QA APK'ları ve test sınırlamaları yerel `reports/` altında tutulur. Emülatör sonuçları gerçek ARM TV sonucu değildir.
+Ölçümler, komut çıktıları, QA APK'ları ve test sınırlamaları yerel `tools/Derleme ve Deneme Çıktıları/Test ve Doğrulama/` altında tutulur. Emülatör sonuçları gerçek ARM TV sonucu değildir.

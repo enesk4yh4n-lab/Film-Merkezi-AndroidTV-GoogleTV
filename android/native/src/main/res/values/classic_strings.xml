@@ -1,18 +1,12 @@
 <resources>
-    <string name="classic_name">Film Merkezi Klasik</string>
-    <string name="classic_modern">Film Merkezi Modern — yakında</string>
-    <string name="classic_setup_title">Arayüzünüzü seçin</string>
-    <string name="classic_setup_description">Film Merkezi Klasik: tanıdık görünüm, sade gezinme. Modern arayüz daha sonra eklenecek.</string>
     <string name="classic_setup_start">Film Merkezi Klasik ile başla</string>
     <string name="classic_tagline">SİNEMA EVİNİZDE</string>
     <string name="classic_search_hint">Film veya dizi adı yazın…</string>
     <string name="classic_options">Seçenekler</string>
-    <string name="classic_site_name">Siteler · %1$s</string>
     <string name="classic_site_responses">Site yanıtları</string>
     <string name="classic_discover">Keşfet</string>
     <string name="classic_footer">↑ ↓ ← → Gezin · OK Seç · Geri Dön</string>
     <string name="classic_enjoy">İyi seyirler.</string>
-    <string name="classic_showcase">BUGÜNÜN VİTRİNİ</string>
     <string name="classic_recommend">Ne izlesem?</string>
     <string name="classic_new_movies">Sitelerden yeni filmler</string>
     <string name="classic_new_series">Sitelerden yeni diziler</string>
@@ -33,8 +27,6 @@
     <string name="classic_subtitled">Türkçe altyazı</string>
     <string name="classic_filter_apply">Uygula</string>
     <string name="classic_filter_clear">Filtreleri temizle</string>
-    <string name="classic_recommend_scope">Yüklenen filmlerden, geçmişinizde izlenmemiş öneriler</string>
-    <string name="classic_no_recommendation">Yüklenen filmlerde uygun öneri bulunamadı. Filtreleri değiştirebilir veya daha fazla film yükleyebilirsiniz.</string>
     <string name="classic_back">‹ Geri</string>
     <string name="classic_watch">▶ İzle</string>
     <string name="classic_movie">FİLM</string>
@@ -52,7 +44,6 @@
     <string name="classic_episode_options">⋯ Bölüm seçenekleri</string>
     <string name="classic_episode_progress">%1$d/%2$d bölüm izlendi</string>
     <string name="classic_episode_restart">Baştan izle</string>
-    <string name="classic_interface">Arayüz · Film Merkezi Klasik</string>
     <item type="id" name="tv_nav_discover" />
     <item type="id" name="tv_nav_history" />
     <item type="id" name="classic_search_clear" />

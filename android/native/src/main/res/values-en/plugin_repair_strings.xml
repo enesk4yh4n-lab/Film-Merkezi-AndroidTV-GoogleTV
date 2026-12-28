@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_repair_title">Troubleshooting</string>
+    <string name="plugin_repair_check">Check plugins</string>
+    <string name="plugin_repair_action">Repair plugins</string>
+    <string name="plugin_repair_reset">Reset and reinstall plugins</string>
+    <string name="plugin_repair_begin">Start</string>
+    <string name="plugin_repair_progress">View progress</string>
+    <string name="plugin_repair_help">Check plugin files and installation state. Repair reuses verified files; reset downloads the packages again. Your list, history, progress, episode marks, IPTV lists and settings are preserved.</string>
+    <string name="plugin_repair_confirm">Your installed plugins will be remembered and compatible versions prepared again. Withdrawn packages will stay removed. Your list, history, progress, episode marks, IPTV lists, repositories and settings are preserved. An internet connection is required. Close playback first.</string>
+    <string name="plugin_repair_healthy">No problems found in plugin files or installation records. This check does not test website availability or video playback.</string>
+</resources>

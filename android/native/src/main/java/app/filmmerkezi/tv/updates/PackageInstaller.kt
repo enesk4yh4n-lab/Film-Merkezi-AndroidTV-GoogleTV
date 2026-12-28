@@ -31,13 +31,14 @@ class PackageInstaller(private val manager:DistributionManager) {
     suspend fun plan(repoKey:String,pluginId:String):List<Candidate> =
         planBatch(listOf(repoKey to pluginId),"Uyumlu bağımlılık takımı bulunamadı")
 
-    internal suspend fun planBatch(requests:List<Pair<String,String>>,conflictMessage:String):List<Candidate> {
+    internal suspend fun planBatch(requests:List<Pair<String,String>>,conflictMessage:String,
+        reinstall:Boolean=false):List<Candidate> {
         val snapshot=manager.store.snapshot()
         val repositories=snapshot.getJSONObject("repositories")
         val all=repositories.keys().asSequence().map(repositories::getJSONObject).filter{it.optBoolean("enabled",true)}
             .flatMap{repo->val index=manager.index(repo);index.packages.asSequence()
                 .filter{index.packageStates[it.id]?.blocks(it.version)!=true}.map{IndexedEntry(repo,it,index.schema)}}.toList()
-        val existing=snapshot.optJSONObject("pending")?:snapshot.getJSONObject("packages")
+        val existing=if(reinstall)JSONObject()else snapshot.optJSONObject("pending")?:snapshot.getJSONObject("packages")
         val verified=mutableMapOf<IndexedEntry,Candidate>()
         val combined=linkedMapOf<String,Candidate>()
         for((repoKey,pluginId) in requests){
@@ -51,6 +52,9 @@ class PackageInstaller(private val manager:DistributionManager) {
                 combined[candidate.identity]=candidate
             }
         }
+        val staged=JSONObject(existing.toString())
+        combined.values.forEach{replaceRecord(staged,it)}
+        PackageSets.validate(snapshot,staged,manager.installedCode,Build.VERSION.SDK_INT)
         return combined.values.toList()
     }
 
@@ -75,7 +79,6 @@ class PackageInstaller(private val manager:DistributionManager) {
         val replacements=PackageSets.replacedProviders(existing,chosen.mapValues{it.value.manifest});val removed=replacements.values.flatten().toSet()
         val order=mutableListOf<Candidate>();val visiting=mutableSetOf<String>();val visited=mutableSetOf<String>()
         fun visit(c:Candidate){if(c.identity in visited)return;require(visiting.add(c.identity)){"Bağımlılık döngüsü"};c.manifest.dependencies.forEach{visit(chosen.getValue(it.publisher+"/"+it.id))};visiting.remove(c.identity);visited.add(c.identity);order.add(c)};chosen.values.forEach(::visit)
-        for(key in existing.keys())if(key !in chosen&&key !in removed){val m=UpdateProtocol.module(existing.getJSONObject(key).getString("manifest").toByteArray(Charsets.UTF_8));for(d in m.dependencies){val next=chosen[d.publisher+"/"+d.id];require(next==null||d.accepts(next.manifest.version)){"Kurulu ${m.name} başka çözümleyici sürümü gerektiriyor"}}}
         for(c in chosen.values){existing.optJSONObject(c.identity)?.let{old->val previous=UpdateProtocol.module(old.getString("manifest").toByteArray());require(UpdateProtocol.compare(c.manifest.version,previous.version)>=0){"Normal guncelleme daha eski surume donemez; onceki paket setini kullanin"}}}
         require((existing.keys().asSequence().toSet()-removed+chosen.keys).size<=64){"64 kurulu paket sınırı"};return order.map{it.copy(replaces=replacements[it.identity].orEmpty())}
     }
@@ -108,7 +111,10 @@ class PackageInstaller(private val manager:DistributionManager) {
             val m=c.manifest
             val target=File(objects,m.hash+".jar")
             if(!target.exists()||target.length()!=m.size.toLong()||UpdateProtocol.sha(target.readBytes())!=m.hash){
-                val used=objects.listFiles().orEmpty().sumOf{it.length()};require(used+m.size<=64L*1024*1024){"Eklenti alanı dolu; önce kullanılmayan paketleri kaldırın"}
+                // Keep the accepted set available while its replacement is downloaded.
+                val used=objects.listFiles().orEmpty().filter{it!=target}.sumOf{it.length()}
+                require(used+m.size<=128L*1024*1024){"Eklenti alanı dolu; Sorun Giderme bölümünü açın"}
+                if(target.exists())check(target.delete()){"Bozuk eklenti dosyası temizlenemedi"}
                 val temporary=File(objects,"download-${m.hash}.jar")
                 try{onState(InstallProgress(InstallPhase.DOWNLOADING,m.name,completed,total));manager.transport.download(c.repo.getString("url").substringBeforeLast('/')+"/"+m.artifact,temporary,m.size,m.hash){progress(m.name,it);onState(InstallProgress(InstallPhase.DOWNLOADING,m.name,completed+it,total))};onState(InstallProgress(InstallPhase.VERIFYING,m.name,completed+m.size,total));validateArtifact(temporary,m);require(temporary.renameTo(target)){"Doğrulanan paket yerleştirilemedi"}}finally{temporary.delete()}
             }
@@ -163,7 +169,62 @@ class PackageInstaller(private val manager:DistributionManager) {
                 replaceRecord(staged,c)
             }
             PackageSets.validate(state,staged,manager.installedCode,Build.VERSION.SDK_INT)
+            // The current accepted set becomes the next rollback set at activation.
+            // A previous rollback must not occupy the download budget indefinitely.
+            state.remove("previous")
             state.put("installJob",entries)
+        }
+    }
+
+    internal suspend fun repairRequests(selection:JSONArray):List<Pair<String,String>> {
+        return (0 until selection.length()).mapNotNull { position ->
+            val item=selection.getJSONObject(position)
+            val repo=manager.repositories().singleOrNull{it.getString("key")==item.getString("repo")}
+                ?:error("${item.getString("id").uppercase()} için eklenti deposu eksik")
+            require(repo.optBoolean("enabled",true)){"Önce eklentinin deposunu etkinleştirin"}
+            val index=manager.index(repo)
+            if(index.packageStates[item.getString("id")]?.let{it.withdrawn&&it.beforeVersion==null}==true)return@mapNotNull null
+            val options=index.packages.filter{UpdateProtocol.isInstallable(it.type)&&it.minApp<=manager.installedCode&&
+                index.packageStates[it.id]?.blocks(it.version)!=true}
+            val direct=options.firstOrNull{it.id==item.getString("id")}
+            val entry=direct?:options.firstOrNull { entry ->
+                item.optString("site").isNotBlank()&&
+                    manifest(IndexedEntry(repo,entry,index.schema)).manifest.site?.optString("id")==item.getString("site")
+            }
+            requireNotNull(entry){"${item.getString("id").uppercase()} için uyumlu paket yok; eski paketlere dokunulmadı"}
+            repo.getString("key") to entry.id
+        }.distinct()
+    }
+
+    internal suspend fun beginRepairJob(plan:List<Candidate>,selection:JSONArray,requests:List<Pair<String,String>>,
+        redownload:Boolean)=mutex.withLock {
+        require(plan.isNotEmpty())
+        check(PluginGenerationStore(manager.store.directory).pinnedEntries().isEmpty()){"Önce oynatmayı kapatın"}
+        val staged=JSONObject()
+        plan.forEach{staged.put(it.identity,record(it))}
+        val enabled=JSONObject()
+        requests.forEach { request ->
+            val candidate=plan.single{it.repo.getString("key")==request.first&&it.manifest.id==request.second}
+            val previous=(0 until selection.length()).map(selection::getJSONObject).first { item ->
+                item.getString("repo")==request.first&&(item.getString("id")==request.second||
+                    item.optString("site").isNotBlank()&&item.optString("site")==candidate.manifest.site?.optString("id"))
+            }
+            enabled.put(candidate.identity,previous.optBoolean("enabled",true))
+        }
+        val entries=JSONObject()
+        plan.forEach{entries.put(it.identity,record(it).put("name",it.manifest.name)
+            .put("status","waiting").put("replaces",JSONArray()))}
+        manager.store.commit { state ->
+            PackageSets.validate(state,staged,manager.installedCode,Build.VERSION.SDK_INT)
+            PluginRepairState.reset(state,selection,enabled)
+            state.put("installJob",entries)
+        }
+        ModuleRuntime.stop()
+        ModuleRuntime.refreshAvailability(manager.store.snapshot())
+        collectGarbage()
+        if(redownload)plan.map{it.manifest.hash}.distinct().forEach { hash ->
+            val file=File(manager.store.directory,"objects/$hash.jar")
+            check(!file.exists()||file.delete()){"Eski eklenti dosyası temizlenemedi; onarımı yeniden deneyin"}
         }
     }
 
@@ -172,7 +233,8 @@ class PackageInstaller(private val manager:DistributionManager) {
         val raw=existing.getString("manifest").toByteArray(Charsets.UTF_8)
         val previous=UpdateProtocol.module(raw)
         val comparison=UpdateProtocol.compare(c.manifest.version,previous.version)
-        require(comparison>0||comparison==0&&raw.contentEquals(c.raw)){"Kurulu paket sürümü değişti; yeniden seçin."}
+        require(comparison>0||comparison==0&&(raw.contentEquals(c.raw)||
+            c.manifest.repositorySchema>previous.repositorySchema)){"Kurulu paket sürümü değişti; yeniden seçin."}
     }
 
     private fun readJob(state:JSONObject,entries:JSONObject):List<Candidate> {
@@ -248,6 +310,7 @@ class PackageInstaller(private val manager:DistributionManager) {
         require(used.isNotEmpty()){ "Bağımlılıklarıyla birlikte hazır eklenti yok" }
         require(!requireAll||used.size==plan.size){"Seçilen eklentilerin tamamı doğrulanamadı"}
         used.forEach{entries.remove(it)}
+        PluginRepairState.applyEnabled(state,staged)
         commitStaged(state,staged,entries.takeIf{it.length()>0},true)
     }
 
@@ -290,11 +353,14 @@ class PackageInstaller(private val manager:DistributionManager) {
     fun collectGarbage(){
         PluginGenerationStore(manager.store.directory).reap()
         val state=manager.store.snapshot();val referenced=mutableSetOf<String>()
-        for(name in listOf("packages","pending","previous","installJob")){val set=state.optJSONObject(name)?:continue;set.keys().forEach{referenced.add(set.getJSONObject(it).getString("artifact")+".jar")}}
+        for(name in listOf("packages","pending","previous","installJob","quarantinedPackages")){val set=state.optJSONObject(name)?:continue;set.keys().forEach{referenced.add(set.getJSONObject(it).getString("artifact")+".jar")}}
         File(manager.store.directory,"objects").listFiles().orEmpty().filter{it.isFile&&it.name !in referenced&&(it.name.matches(Regex("[a-f0-9]{64}\\.jar"))||it.name.matches(Regex("download-[a-f0-9]{64}\\.jar")))}.forEach{require(it.delete()){"Kullanılmayan paket temizlenemedi"}}
     }
     suspend fun cleanup():Long=mutex.withLock{val before=File(manager.store.directory,"objects").listFiles().orEmpty().sumOf{it.length()};collectGarbage();before-File(manager.store.directory,"objects").listFiles().orEmpty().sumOf{it.length()}}
-    suspend fun accept(){manager.store.commit{it.put("bootPending",false)}}
+    suspend fun accept(){manager.store.commit{
+        it.put("bootPending",false);it.remove("runtimeError")
+        if(PluginRepairState.completed(it)){it.remove("pluginRepair");it.remove("quarantinedPackages")}
+    }}
     suspend fun recover(){manager.store.commit{s->if(s.optBoolean("bootPending")){s.put("packages",s.optJSONObject("previous")?:JSONObject()).put("bootPending",false).put("recovered",true);s.remove("needsBoot")}}}
     suspend fun rollback(){manager.store.commit{s->val previous=s.optJSONObject("previous")?:error("Onceki paket seti yok");PackageSets.validate(s,previous,manager.installedCode,Build.VERSION.SDK_INT);s.put("pending",previous)}}
 }

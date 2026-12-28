@@ -57,7 +57,7 @@ interface TvData {
     suspend fun resolve(option:SourceOption):ResolvedSource
     suspend fun records():List<LibraryRecord>
     suspend fun recordsPage(listedOnly:Boolean,offset:Int,limit:Int):List<LibraryRecord> =
-        records().filter{if(listedOnly)it.listed else it.positionMs>0}.drop(offset).take(limit)
+        (if(listedOnly)records().filter{it.listed}else LibraryHistory.latest(records())).drop(offset).take(limit)
     suspend fun update(card:Card,listed:Boolean?=null,position:Long?=null,duration:Long?=null)
     suspend fun beginPlayback(card:Card):PlaybackCheckpoint {
         val previous=records().filter{ContentIdentity.equivalent(it.card,card)}.maxByOrNull{it.playbackUpdatedAt}
@@ -212,8 +212,17 @@ internal class TvServices private constructor(context:Context):TvData {
         playbackLedger.recover()
         if(listedOnly)return canonicalRecords(library.records(true,limit,offset))
         val visible=visibility.snapshot()
-        return canonicalRecords(library.records(false,2000,0,historyOnly=true))
-            .filter{visible.visible(it,LibraryView.HISTORY)}.drop(offset).take(limit)
+        val records=canonicalRecords(library.records(false,2000,0,historyOnly=true))
+            .filter{visible.visible(it,LibraryView.HISTORY)}
+        return LibraryHistory.latest(records).drop(offset).take(limit).map { record ->
+            val card=record.card
+            val parent=if(card.ref.kind==ContentKind.EPISODE) {
+                card.seriesIdentity.takeIf{it.isNotBlank()}?.let{works.cached(it)?.card}
+                    ?:card.seriesRef?.let{works.sourceCard(it)}
+            } else null
+            if(parent==null)record else record.copy(card=card.copy(title=parent.title,
+                poster=parent.poster.ifBlank{card.poster}))
+        }
     }
     override suspend fun update(card:Card,listed:Boolean?,position:Long?,duration:Long?){
         val c=works.item(card).card;library.update(c,listed,position,duration)

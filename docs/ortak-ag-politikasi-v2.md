@@ -1,6 +1,6 @@
 # Yeni eklenti sistemi — ortak ağ politikası
 
-Durum: v2 paket akışı Film Merkezi 0.13.8 / versionCode 47 ile üretime alınmıştır. Eklenti deposu revizyon 103, ortak ağ politikası revizyon 2'dir. Eski P/R paketleri kullanımdan kaldırılmıştır; geçiş adımları uygulama ve eklenti README'lerinde yer alır. Güncel teknik sözleşme [SDK v2 belgesidir](android-plugin-sdk-v2.md). Ayrıntılı QA sonuçları yerel `reports/` altında tutulur.
+Durum: v2 paket akışı Film Merkezi 0.13.8 / versionCode 47 ile üretime alınmıştır. Eklenti deposu revizyon 103, ortak ağ politikası revizyon 2'dir. Eski P/R paketleri kullanımdan kaldırılmıştır; geçiş adımları uygulama ve eklenti README'lerinde yer alır. Güncel teknik sözleşme [SDK v2 belgesidir](android-plugin-sdk-v2.md). Ayrıntılı QA sonuçları yerel `tools/Derleme ve Deneme Çıktıları/Test ve Doğrulama/` altında tutulur.
 
 ## Kararlar
 
@@ -35,7 +35,7 @@ Durum: v2 paket akışı Film Merkezi 0.13.8 / versionCode 47 ile üretime alın
 }
 ```
 
-Bu küçük örnek bütün mevcut eklentilere yeterli bir üretim listesi değildir. Güncel envanter `reports/common-network-policy-draft/` altındadır; statik envanter çalışma zamanı politikası diye yüklenemez.
+Bu küçük örnek bütün mevcut eklentilere yeterli bir üretim listesi değildir. Güncel envanter `tools/Derleme ve Deneme Çıktıları/Test ve Doğrulama/common-network-policy-draft/` altındadır; statik envanter çalışma zamanı politikası diye yüklenemez.
 
 - `match`: `exact`, `subdomains`, `numbered`. Subdomains kök alan adını kapsamaz. Numbered alanında bir veya iki `{n}` yer tutucusu kullanılabilir; her biri bağımsız olarak 1–6 rakamı eşler. Örneğin `ok{n}-{n}.vkuser.net`, `ok6-31.vkuser.net` ve `ok21-987.vkuser.net` adreslerini kapsar; ilk sayı 20 ile sınırlanmaz. Diğer karakterler normal metindir.
 - `uses`: `site`, `image`, `player`, `script`, `api`, `media`, `subtitle`. Bunlar eklenti bazında yetki ayırmaz; isteğin görevini belirtir.
@@ -57,4 +57,4 @@ Bu küçük örnek bütün mevcut eklentilere yeterli bir üretim listesi değil
 5. Tek P paketi yükleme, atomik etkinleştirme, yeniden başlatma ve Güncelleme Merkezi entegrasyonu.
 6. İlgili HTTP/yönlendirme/oynatma ve emülatör kabul testleri.
 
-Dağıtım kontrolü tek P paket kurulumu, DEX başlatma, politika-only güncelleme, imza/geri dönüş reddi ve yeniden yükleme davranışlarını kapsar. Ayrıntılı QA sonuçları yerel `reports/` altında tutulur.
+Dağıtım kontrolü tek P paket kurulumu, DEX başlatma, politika-only güncelleme, imza/geri dönüş reddi ve yeniden yükleme davranışlarını kapsar. Ayrıntılı QA sonuçları yerel `tools/Derleme ve Deneme Çıktıları/Test ve Doğrulama/` altında tutulur.

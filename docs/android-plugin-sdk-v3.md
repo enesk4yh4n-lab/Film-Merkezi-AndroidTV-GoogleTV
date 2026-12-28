@@ -50,7 +50,7 @@ Depo, imzalı indeksinde `publicLiveMedia: true` bildirirse canlı medya ve alt 
 
 ## Yerel paket üretimi
 
-`Android-Eklentiler` klasöründe `:standalone:assembleDebug` ve `:standalone:standaloneRuntimePaths` çalıştırılır. `tools/package-standalone-adapter.py` AAR’ı ve özel bağımlılıkları DEX JAR’a dönüştürür. D8/L8, Android 23 hedefi için uyumluluk kodunu pakette derler. `-PwithYoutube=true` bileşen girişini ve NewPipe bağımlılıklarını dahil eder. `tools/build-standalone-qa.cjs` üretim anahtarını reddeder ve yeni bir `reports/` alt dizinine yazar. P kodları sürüm argümanı olmadan verilirse **3.0.0** kullanılır. `FM_QA_YOUTUBE_JAR` bileşen dosyasını seçer. Bileşen sürümü `FM_QA_YOUTUBE_VERSION` ile ayrı verilebilir.
+`Android-Eklentiler` klasöründe `:standalone:assembleDebug` ve `:standalone:standaloneRuntimePaths` çalıştırılır. `tools/package-standalone-adapter.py` AAR’ı ve özel bağımlılıkları DEX JAR’a dönüştürür. D8/L8, Android 23 hedefi için uyumluluk kodunu pakette derler. `-PwithYoutube=true` bileşen girişini ve NewPipe bağımlılıklarını dahil eder. `tools/build-standalone-qa.cjs` üretim anahtarını reddeder ve yeni bir `tools/Derleme ve Deneme Çıktıları/Test ve Doğrulama/` alt dizinine yazar. P kodları sürüm argümanı olmadan verilirse **3.0.0** kullanılır. `FM_QA_YOUTUBE_JAR` bileşen dosyasını seçer. Bileşen sürümü `FM_QA_YOUTUBE_VERSION` ile ayrı verilebilir.
 
 Medya motorunun sürümünü değiştirecek çalışma zamanı, native codec yükleme, DRM entegrasyonu ve bağımsız varlık deposu için ayrı sözleşme gerekir. Bu belge o özellikleri v3’ün mevcut yetenekleri olarak tanımlamaz.
 

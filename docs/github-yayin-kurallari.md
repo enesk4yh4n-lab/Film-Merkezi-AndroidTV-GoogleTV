@@ -15,7 +15,7 @@ Herkese açık metinlerde eklentiler P/R koduyla anılır. Alan adı, kaynak URL
 
 ## Yerel test ve takip kayıtları
 
-- Test komutları, ayrıntılı site/kaynak matrisi, ölçümler, ham yanıtlar, günlükler, test ekran görüntüleri, yerel dosya yolları, takip Excel’i ve QA paketleri yerel çalışma çıktısıdır. Yeni raporlar ve QA çıktıları için Git tarafından yok sayılan `reports/` dizinini kullan. Eski raporlar yeni yayın notlarına taşınmaz.
+- Test komutları, ayrıntılı site/kaynak matrisi, ölçümler, ham yanıtlar, günlükler, test ekran görüntüleri, yerel dosya yolları, takip Excel’i ve QA paketleri yerel çalışma çıktısıdır. Yeni raporlar ve QA çıktıları için Git tarafından yok sayılan `tools/Derleme ve Deneme Çıktıları/Test ve Doğrulama/` dizinini kullan. Eski raporlar yeni yayın notlarına taşınmaz.
 - Kaynak kodla birlikte çalışan otomatik testler ve gerekli güvenli test girdileri geliştirme dosyasıdır. CI sonuçları Actions çalışmasına aittir. Yerel canlı test dökümleri README’ye, Release’e, PR’a ve uygulama içi güncelleme notuna eklenmez.
 - Özel anahtarlar, şifreler ve hesap/cihaz bilgileri çalışma depolarının dışında kalır. Yayımlanan pakette üretim için gerekli dosyalar ve lisans bildirimleri bulunur.
 

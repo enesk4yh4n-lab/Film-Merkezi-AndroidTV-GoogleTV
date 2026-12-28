@@ -63,7 +63,8 @@ function validateCatalogSections(sections){
   }
  }
 }
-function validateJar(zip){
+function validateJar(zip,options={}){
+ const expandedLimit=(options.standalone?12:8)*1024*1024;
  assert(zip.length<=4194304&&zip.length>=22,'Package size budget');let end=-1;
  for(let i=zip.length-22;i>=Math.max(0,zip.length-65557);i--)if(zip.readUInt32LE(i)===0x06054b50){end=i;break;}
  assert(end>=0,'Invalid ZIP');const count=zip.readUInt16LE(end+10),offset=zip.readUInt32LE(end+16);assert(count>0&&count<=64,'ZIP entry budget');
@@ -72,10 +73,10 @@ function validateJar(zip){
   assert(position+46<=zip.length&&zip.readUInt32LE(position)===0x02014b50,'Invalid central directory');
   const method=zip.readUInt16LE(position+10),compressed=zip.readUInt32LE(position+20),size=zip.readUInt32LE(position+24),n=zip.readUInt16LE(position+28),extra=zip.readUInt16LE(position+30),comment=zip.readUInt16LE(position+32),local=zip.readUInt32LE(position+42);
   const name=zip.subarray(position+46,position+46+n).toString('utf8');assert(safePath(name.replace(/\/$/,''))&&!name.endsWith('.so')&&!name.startsWith('lib/')&&!names.has(name),'Unsafe/duplicate ZIP entry');names.add(name);
-  total+=size;assert(total<=8388608,'Expanded size budget');
+  total+=size;assert(total<=expandedLimit,'Expanded size budget');
   assert(local+30<=zip.length&&zip.readUInt32LE(local)===0x04034b50,'Invalid local ZIP header');
   const start=local+30+zip.readUInt16LE(local+26)+zip.readUInt16LE(local+28);assert(start+compressed<=zip.length,'Truncated ZIP entry');
-  if(!name.endsWith('/')){const body=zip.subarray(start,start+compressed);const content=method===0?body:method===8?zlib.inflateRawSync(body,{maxOutputLength:8388609}):null;assert(content&&content.length===size,'Invalid ZIP compression');if(name==='classes.dex'){assert(content.subarray(0,4).equals(Buffer.from('dex\n')),'Invalid DEX magic');dex=true;}}
+  if(!name.endsWith('/')){const body=zip.subarray(start,start+compressed);const content=method===0?body:method===8?zlib.inflateRawSync(body,{maxOutputLength:expandedLimit+1}):null;assert(content&&content.length===size,'Invalid ZIP compression');if(name==='classes.dex'){assert(content.subarray(0,4).equals(Buffer.from('dex\n')),'Invalid DEX magic');dex=true;}}
   position+=46+n+extra+comment;
  }assert(dex,'classes.dex required');
 }

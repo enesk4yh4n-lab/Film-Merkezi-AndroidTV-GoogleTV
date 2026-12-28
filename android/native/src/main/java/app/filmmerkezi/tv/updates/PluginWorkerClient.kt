@@ -160,6 +160,12 @@ object ModuleRuntime {
         generationDirectory=manager.store.directory
         PluginGenerationStore(manager.store.directory).reap()
         runBlocking(Dispatchers.IO){
+            val compatible=manager.store.snapshot()
+            val migration=runCatching{PluginCompatibility.prepare(compatible)}.onFailure(manager::recordIssue).getOrDefault(false)
+            if(migration)manager.store.commit { state ->
+                for(name in listOf("packages","quarantinedPackages","pluginRepair"))state.put(name,compatible.getJSONObject(name))
+                for(name in listOf("pending","previous","installJob","needsBoot","bootPending","runtimeError"))state.remove(name)
+            }
             if(manager.store.snapshot().optBoolean("bootPending"))installer.recover()
             if(manager.store.snapshot().optBoolean("needsBoot"))manager.store.commit{it.remove("needsBoot");it.put("bootPending",true)}
         }

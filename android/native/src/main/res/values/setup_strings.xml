@@ -16,7 +16,6 @@
     <string name="setup_install_discard">Kurulumu iptal et</string>
     <string name="setup_install_discard_confirm">Bekleyen indirme listesi kaldırılacak. Kurulu eklentiler korunacak.</string>
     <string name="install_preparing">Kurulum hazırlanıyor…</string>
-    <string name="setup_install_applying">Eklentiler etkinleştiriliyor. Film Merkezi yeniden açılacak.</string>
     <string name="install_confirm_prepared">Paket imzaları doğrulandı. İndirmeyi başlatmak için kurulumu onayla.</string>
     <string name="install_count">%1$d/%2$d eklenti doğrulandı · %%%3$d</string>
     <string name="install_in_progress">Kurulum sürüyor</string>
@@ -55,7 +54,6 @@
     <string name="catalog_posters">Afişleri göster</string>
     <string name="catalog_suggestion_site">Öneri kaynağı</string>
     <string name="catalog_suggestion_unselected">Site seçilmedi</string>
-    <string name="catalog_paused">Geçici olarak bekliyor (%d dk) · Şimdi tekrar dene</string>
     <string name="catalog_specials">Özel Bölümler</string>
     <string name="catalog_special_number">Özel bölüm %d</string>
     <item type="id" name="tv_nav_animation"/>

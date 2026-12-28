@@ -7,8 +7,7 @@
     <string name="settings_on">Açık</string><string name="settings_off">Kapalı</string><string name="settings_unlimited">Sınırsız</string>
     <string name="settings_normal">Normal</string><string name="settings_large">Büyük</string><string name="settings_start">Açılış ekranı</string>
     <string name="settings_font">Menü yazısı</string><string name="settings_exit">Uygulamadan çıkış onayı</string>
-    <string name="settings_rows">Ana sayfa satırları</string><string name="settings_row_actions">Satır işlemleri</string>
-    <string name="settings_visibility">Göster / gizle</string><string name="settings_up">Önceliği yükselt</string><string name="settings_down">Önceliği düşür</string>
+    <string name="settings_rows">Ana sayfa satırları</string>    <string name="settings_visibility">Göster / gizle</string><string name="settings_up">Önceliği yükselt</string><string name="settings_down">Önceliği düşür</string>
     <string name="settings_merge">Aynı içerikleri birleştir</string>
     <string name="settings_merge_help">Kapalıyken site kartları ayrılır. Ortak bölüm listesi ve izleme kayıtları korunur.</string>
     <string name="settings_adult">Yetişkin içerikleri gizle</string>
@@ -20,7 +19,7 @@
     <string name="settings_saved_error">Ayar kaydedilemedi. Önceki değer korundu.</string>
     <string name="settings_retry">Yeniden dene</string><string name="settings_help">↑ ↓ Gezin · → Seçenekler · ← Kategoriler · OK Değiştir · Geri Dön</string>
     <string name="settings_device">Cihaz ve codec bilgileri</string><string name="settings_connection">Site bağlantı kontrolü</string>
-    <string name="settings_connecting">Bağlantılar kontrol ediliyor…</string><string name="settings_licenses">Lisanslar</string>
+<string name="settings_licenses">Lisanslar</string>
     <string name="settings_ask">Sor</string><string name="settings_resume">Otomatik devam</string><string name="settings_restart">Baştan</string>
     <string name="settings_entry">Oynatmaya başlama</string><string name="settings_rewind_resume">Devam ederken geri al</string>
     <string name="settings_default_quality">Başlangıç kalite tercihi</string><string name="settings_max_height">Otomatik kalite üst sınırı</string>
@@ -40,16 +39,14 @@
     <string name="settings_controls">Kontrollerin kapanması</string><string name="settings_manual_hide">Elle</string>
     <string name="settings_seconds">%1$d sn</string><string name="settings_minutes">%1$d dakika</string>
     <string name="settings_sleep">Uyku zamanlayıcısı</string><string name="settings_sleep_help">Bu oturumda oynatmayı kaydederek bitirir; TV’yi kapatmaz.</string>
-    <string name="settings_sleep_finished">Uyku zamanlayıcısı doldu.</string>
     <string name="settings_buffer">Tampon profili</string><string name="settings_buffer_low">Düşük bellek</string><string name="settings_buffer_long">Uzun tampon</string>
     <string name="settings_next_playback">Bir sonraki oynatmada uygulanır. Çalışan motor değişmez.</string>
-    <string name="settings_cache">Önbellek</string><string name="settings_clear_cache">Önbelleği temizle</string>
+<string name="settings_clear_cache">Önbelleği temizle</string>
     <string name="settings_clear_search">Arama geçmişini temizle</string><string name="settings_clear_history">İzleme geçmişi ve devam kayıtlarını temizle</string>
     <string name="settings_clear_history_help">Listem, takip edilen diziler ve elle bölüm işaretleri korunur.</string>
     <string name="settings_clear_overrides">İçeriğe özel tercihleri sıfırla</string><string name="settings_reset">Ayarları varsayılana döndür</string>
-    <string name="settings_confirm_clear">Bu işlemi uygulamak istiyor musun? Listem ve elle bölüm işaretleri silinmez.</string>
     <string name="settings_stop_first">Bu işlem için önce oynatıcıdan çık.</string><string name="settings_done">İşlem tamamlandı.</string>
-    <string name="settings_content_preferences">Bu içerik için hatırlanır</string><string name="settings_reset_this">Bu içeriğin tercihlerini sıfırla</string>
+<string name="settings_reset_this">Bu içeriğin tercihlerini sıfırla</string>
     <string name="settings_global_preferences">Genel varsayılanlar</string>
     <string name="settings_apply">Uygula</string>
     <string name="settings_caption_help">Özelleştirme metin altyazılarına uygulanır. Görüntü tabanlı altyazıların stili korunur.</string>

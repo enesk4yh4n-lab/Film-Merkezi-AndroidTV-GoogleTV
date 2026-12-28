@@ -8,6 +8,5 @@
     <string name="transfer_confirm">%1$d kayıt hazırlandı. Mevcut izleme kayıtları ve ayarlar bu dosyadakilerle değiştirilecek. Uygulama yeniden açılacak.</string>
     <string name="transfer_apply">Aktar ve yeniden aç</string>
     <string name="transfer_saved">Aktarım dosyası dışarı kaydedildi.</string>
-    <string name="transfer_working">Kayıt aktarımı hazırlanıyor…</string>
     <string name="transfer_picker_missing">Bu TV’de dosya seçici yok. Bilgisayardan ADB ile aktarım kullanılabilir. Dosya: %1$s</string>
 </resources>
