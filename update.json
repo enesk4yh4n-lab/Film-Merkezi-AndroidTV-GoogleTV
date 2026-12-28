@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packageName": "app.filmmerkezi.tv",
-  "versionCode": 60,
-  "versionName": "2.0.0",
+  "versionCode": 61,
+  "versionName": "2.0.1",
   "minSdk": 23,
-  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v2.0.0/Film-Merkezi-Android-TV-2.0.0.apk",
-  "size": 7456028,
-  "sha256": "0ffc6d9d858dc67132bb8e11cd98c1dfa899159adcfa8db8683bb3c68735b545",
+  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v2.0.1/Film-Merkezi-Android-TV-2.0.1.apk",
+  "size": 7439644,
+  "sha256": "7d64c993cc248ddbda4f2ee1e33961b2331488df94f39874703ffea5e2cbfc83",
   "certificateSha256": "73753d46c206a8f651067541b12f5e038a5d207cca4bee21f8f984a27ed197ed",
-  "notes": "- Bağımsız eklenti sistemi kullanıma açıldı. Site ve kaynak düzeltmeleri desteklenen uygulama sürümünde eklenti güncellemesiyle geliyor.\n- Güncelleme Merkezi uyumsuz eklenti sürümlerini ve yayından kaldırılan paketleri ayırıyor.\n- C001’in canlı kanal listesi CANLI bölümüne eklendi. Bazı yayınların MP2 sesi cihaz desteği gerektiriyor.\n\n2.0.0’ı mevcut uygulamanın üzerine kurun. Ardından Güncelleme Merkezi’nden eklenti deponuzu yenileyip paketleri güncelleyin."
+  "notes": "- Eski kurulumlardaki eklenti güncelleme sorunları giderildi.\n- Güncelleme Merkezi’ne kayıtları koruyan eklenti kontrolü, onarım ve yeniden kurulum eklendi.\n- Geçmişte aynı dizinin bölümleri tek kartta gösteriliyor; son izlenen bölümden devam ediliyor.\n- Destek Ol ve Seçenekler düğmelerinin hizası düzeltildi.\n\nMevcut uygulamanın üzerine kurabilirsiniz. Eklenti sorunu yaşarsanız Güncelleme Merkezi → Sorun Giderme bölümünü kullanın."
 }
