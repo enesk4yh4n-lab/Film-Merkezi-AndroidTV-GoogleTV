@@ -89,7 +89,7 @@ Film Merkezi 0.13.10 veya üzerini kurun. **Güncelleme Merkezi → Adresle depo
 
 ## Film Merkezi’ne destek ol
 
-<a href="https://www.buymeacoffee.com/enesk4yh4n"><img alt="Film Merkezi’ne destek ol — Buy me a coffee" src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&amp;emoji=%E2%98%95&amp;slug=enesk4yh4n&amp;button_colour=FFDD00&amp;font_colour=000000&amp;font_family=Cookie&amp;outline_colour=000000&amp;coffee_colour=ffffff" /></a>
+<a href="https://www.buymeacoffee.com/destekfilmmerkezi"><img alt="Film Merkezi’ne destek ol — Buy me a coffee" src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&amp;emoji=%E2%98%95&amp;slug=destekfilmmerkezi&amp;button_colour=FFDD00&amp;font_colour=000000&amp;font_family=Cookie&amp;outline_colour=000000&amp;coffee_colour=ffffff" /></a>
 
 ## Geliştirme
 
