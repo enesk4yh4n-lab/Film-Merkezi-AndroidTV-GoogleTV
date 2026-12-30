@@ -2,6 +2,18 @@
 
 Film Merkezi Klasik, TV kumandası veya dokunmatik ekranla kullanılan Türkçe bir katalog ve oynatma uygulamasıdır. Ortak film ve dizi araması, Listem, izleme geçmişi, kaldığı yerden devam ve dizi takibi sunar.
 
+**[Güncel APK’yı indir](https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/latest)** · **[Ekran görüntülü kurulum kılavuzu](docs/kurulum-kilavuzu.md)**
+
+## Uygulamadan ekran görüntüleri
+
+| Ana sayfa | Diziler |
+|---|---|
+| [![Film ve dizi raflarıyla ana sayfa](docs/images/arayuz/ana-sayfa.png)](docs/images/arayuz/ana-sayfa.png) | [![Afişler ve dizi kataloğu](docs/images/arayuz/diziler.png)](docs/images/arayuz/diziler.png) |
+| **Ayarlar** | **Güncelleme Merkezi** |
+| [![Klasik ayarlar ekranı](docs/images/arayuz/ayarlar.png)](docs/images/arayuz/ayarlar.png) | [![Uygulama ve eklenti güncellemeleri](docs/images/arayuz/guncelleme-merkezi.png)](docs/images/arayuz/guncelleme-merkezi.png) |
+
+Görsellere tıklayarak büyütebilirsiniz. Ekranlar 2.1.0 sürümünden alınmıştır; katalog içeriği yüklü eklentilere göre değişir.
+
 ## Son sürüm: 2.1.0
 
 - Android telefonlarda mevcut Klasik arayüze dokunmatik kullanım desteği eklendi.
@@ -50,8 +62,12 @@ APK’yı [güncel sürüm sayfasından](https://github.com/enesk4yh4n-lab/Film-
 
 ### İlk açılış
 
-1. Kurulum sihirbazı eklenti depolarını otomatik arar. Listeden [Film Merkezi eklenti deposunu](https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV-Eklentiler) seçip yayıncıyı doğrulayın.
-2. Katalog tercihlerini geçtikten sonra **Yükle**’yi seçin. Kurulabilir eklentiler hazır seçili gelir. Paketler doğrulandıktan sonra Film Merkezi kendiliğinden yeniden açılır.
+**[İndirmeden ana sayfaya kadar bütün adımları ekran görüntüleriyle izleyin →](docs/kurulum-kilavuzu.md)**
+
+1. Arayüz dilini ve Kumanda / Dokunmatik / Otomatik kullanım biçimini seçin.
+2. Sihirbazın otomatik bulduğu [Film Merkezi eklenti deposunu](https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV-Eklentiler) seçip yayıncıyı doğrulayın.
+3. Katalog tercihlerini geçip **Yükle**’yi seçin. Kurulabilir eklentiler hazır seçili gelir.
+4. İşlem tamamlanınca **Yeniden başlat**’ı seçin; uygulama tekrar açılınca ana sayfaya ulaşırsınız.
 
 Depo eklemeyi atlarsanız daha sonra **Seçenekler → Güncelleme Merkezi** üzerinden ekleyebilirsiniz.
 
