@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packageName": "app.filmmerkezi.tv",
-  "versionCode": 61,
-  "versionName": "2.0.1",
+  "versionCode": 62,
+  "versionName": "2.1.0",
   "minSdk": 23,
-  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v2.0.1/Film-Merkezi-Android-TV-2.0.1.apk",
-  "size": 7439644,
-  "sha256": "7d64c993cc248ddbda4f2ee1e33961b2331488df94f39874703ffea5e2cbfc83",
+  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v2.1.0/Film-Merkezi-Android-TV-2.1.0.apk",
+  "size": 7464220,
+  "sha256": "596e37bd87e9e9c9fa1b890b5dbf4c9f5598eaa662e50f7c835c21094fe90137",
   "certificateSha256": "73753d46c206a8f651067541b12f5e038a5d207cca4bee21f8f984a27ed197ed",
-  "notes": "- Eski kurulumlardaki eklenti güncelleme sorunları giderildi.\n- Güncelleme Merkezi’ne kayıtları koruyan eklenti kontrolü, onarım ve yeniden kurulum eklendi.\n- Geçmişte aynı dizinin bölümleri tek kartta gösteriliyor; son izlenen bölümden devam ediliyor.\n- Destek Ol ve Seçenekler düğmelerinin hizası düzeltildi.\n\nMevcut uygulamanın üzerine kurabilirsiniz. Eklenti sorunu yaşarsanız Güncelleme Merkezi → Sorun Giderme bölümünü kullanın."
+  "notes": "- Android telefonlarda mevcut Klasik arayüze dokunmatik kullanım desteği eklendi.\n- Kumanda, Dokunmatik ve Otomatik kullanım biçimleri ayarlara ve kurulum sihirbazına eklendi.\n- Kataloglarda kaydırma konumu ve ana sayfa raflarında kumandayla gezinme düzeltildi.\n- Uyumlu olmayan veya eksik eklentiler için kayıtları koruyan otomatik onarım eklendi.\n- Depolar, kendilerine ait eski eklentilerle birlikte kaldırılabiliyor.\n\nMevcut uygulamanın üzerine kurabilirsiniz; Listem, izleme geçmişi ve devam kayıtları korunur."
 }
