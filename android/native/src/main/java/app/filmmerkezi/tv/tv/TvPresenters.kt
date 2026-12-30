@@ -145,6 +145,7 @@ class TvRowsFragment:RowsSupportFragment() {
             super.initializeRowViewHolder(holder)
             val row=holder as ListRowPresenter.ViewHolder
             rowHolders.add(row)
+            row.gridView.configureCatalogScroll()
             reuse?.let{shared->row.bridgeAdapter.presenterMapper=shared.mapper;row.gridView.setRecycledViewPool(shared.pool)}
         }
         private fun classicPadding(holder:RowPresenter.ViewHolder){
@@ -183,29 +184,73 @@ class TvRowsFragment:RowsSupportFragment() {
     }.apply{setShadowEnabled(false);setSelectEffectEnabled(false);headerPresenter=ClassicRowHeader{click?.invoke(it)}}
     private val rows=ArrayObjectAdapter(rowPresenter)
     private val items=linkedMapOf<Long,ArrayObjectAdapter>()
-    override fun onCreate(state:Bundle?){super.onCreate(state);adapter=rows
-        onItemViewClickedListener=OnItemViewClickedListener{_,item,_,_->(item as? TvTile)?.let{click?.invoke(it)}}
-        onItemViewSelectedListener=OnItemViewSelectedListener{_,item,_,row->if(item is TvTile&&row is ListRow){columns[row.headerItem.id]=(0 until row.adapter.size()).firstOrNull{row.adapter[it]==item}?:0;selection?.invoke(row.headerItem.id,item)}}
+    private var deferredSections:List<TvSection>?=null
+    private var sectionRevision=0L
+    private var pendingRowAnchor:CatalogRowAnchor?=null
+    private var viewportRestore:AutoCloseable?=null
+    private val rowDiff=object:DiffCallback<ListRow>() {
+        override fun areItemsTheSame(a:ListRow,b:ListRow)=a.headerItem.id==b.headerItem.id
+        // Each surviving row id owns one adapter; its cards publish their own item diffs.
+        override fun areContentsTheSame(a:ListRow,b:ListRow):Boolean {
+            if(a.headerItem.name!=b.headerItem.name)return false
+            val left=(a.headerItem as? ActionRowHeader)?.actions.orEmpty()
+            val right=(b.headerItem as? ActionRowHeader)?.actions.orEmpty()
+            return left.size==right.size&&left.indices.all{left[it]==right[it]}
+        }
     }
-    override fun onViewCreated(view:View,state:Bundle?){super.onViewCreated(view,state);verticalGridView?.apply{itemAnimator=null;setPadding(0,0,0,0);verticalSpacing=view.cp(16)};enableRowScaling(false);setAlignment(view.cp(36))}
+    override fun onCreate(state:Bundle?){super.onCreate(state);adapter=rows
+        onItemViewClickedListener=OnItemViewClickedListener{_,item,_,row->(item as? TvTile)?.let{tile->
+            if(row is ListRow){columns[row.headerItem.id]=(0 until row.adapter.size()).firstOrNull{row.adapter[it]==tile}?:0;selection?.invoke(row.headerItem.id,tile)}
+            click?.invoke(tile)
+        }}
+        onItemViewSelectedListener=OnItemViewSelectedListener{_,item,_,row->if(item is TvTile&&row is ListRow){columns[row.headerItem.id]=(0 until row.adapter.size()).firstOrNull{row.adapter[it]==item}?:0;if(verticalGridView?.hasFocus()==true&&verticalGridView?.isInTouchMode!=true)selection?.invoke(row.headerItem.id,item)}}
+    }
+    override fun onViewCreated(view:View,state:Bundle?){super.onViewCreated(view,state);verticalGridView?.apply{
+        configureCatalogScroll();itemAnimator=null;setPadding(0,0,0,0);verticalSpacing=view.cp(16)
+        addOnScrollListener(object:androidx.recyclerview.widget.RecyclerView.OnScrollListener(){
+            override fun onScrollStateChanged(grid:androidx.recyclerview.widget.RecyclerView,state:Int){
+                if(state==androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_DRAGGING){viewportRestore?.close();viewportRestore=null;pendingRowAnchor=null}
+                if(state!=androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE)return
+                val next=deferredSections?:return;val revision=sectionRevision;deferredSections=null
+                grid.post{if(revision==sectionRevision&&grid===verticalGridView&&this@TvRowsFragment.view!=null)show(next)}
+            }
+        })
+    };enableRowScaling(false);setAlignment(view.cp(36))}
     fun show(sections:List<TvSection>) {
+        sectionRevision++
+        if(verticalGridView?.isInTouchMode==true&&verticalGridView?.scrollState!=androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE){
+            deferredSections=sections;return
+        }
         val selectedRow=items.keys.elementAtOrNull(selectedPosition)
         val selectedTile=selectedRow?.let{id->items[id]?.let{a->(if((columns[id]?:0) in 0 until a.size())a[columns[id]?:0]else null)as? TvTile}}
-        if(items.keys.toList()!=sections.map{it.id}){
-            rows.clear();items.clear()
-            sections.forEach{s->val a=if(arguments?.getBoolean("compact")==true)ArrayObjectAdapter(EpisodePresenter())else ArrayObjectAdapter(reuse?.selector?:ShelfPresenters());items[s.id]=a;rows.add(ListRow(ActionRowHeader(s.id,s.title,s.actions),a))}
-        }
         val oldRowIndex=selectedPosition
+        val remoteFocus=verticalGridView?.hasFocus()==true&&verticalGridView?.isInTouchMode!=true
+        val rowIds=items.keys.toList()
+        val structureChanged=rowIds!=sections.map{it.id}
+        val anchor=if(!remoteFocus)pendingRowAnchor?:if(structureChanged)verticalGridView?.rowAnchor(rowIds)else null else null
+        viewportRestore?.close();viewportRestore=null;pendingRowAnchor=null
+        val previousRows=(0 until rows.size()).map{rows[it]as ListRow}.associateBy{it.headerItem.id}
+        val nextRows=sections.map{s->
+            val a=items.getOrPut(s.id){if(arguments?.getBoolean("compact")==true)ArrayObjectAdapter(EpisodePresenter())else ArrayObjectAdapter(reuse?.selector?:ShelfPresenters())}
+            val old=previousRows[s.id];val header=old?.headerItem as? ActionRowHeader
+            if(old!=null&&header!=null&&header.name==s.title&&header.actions==s.actions&&old.adapter===a)old
+            else ListRow(ActionRowHeader(s.id,s.title,s.actions),a)
+        }
+        if(rows.size()!=nextRows.size||nextRows.indices.any{rows[it]!==nextRows[it]})rows.setItems(nextRows,rowDiff)
+        val ordered=sections.associate{s->s.id to items.getValue(s.id)}
+        items.clear();items.putAll(ordered)
         sections.forEach{s->
             val adapter=items.getValue(s.id)
             if(adapter.size()!=s.tiles.size||s.tiles.indices.any{adapter[it]!=s.tiles[it]})adapter.setItems(s.tiles,tileDiff)
         }
+        if(anchor!=null){pendingRowAnchor=anchor;viewportRestore=verticalGridView?.restoreRowAnchor(anchor,sections.map{it.id}){pendingRowAnchor=null;viewportRestore=null}}
         if(selectedRow!=null&&selectedTile!=null){val section=sections.firstOrNull{it.id==selectedRow};val column=section?.tiles?.indexOfFirst{sameVisibleContent(selectedTile,it)}?:-1
             val newRowIndex=sections.indexOf(section)
-            if(column>=0&&(newRowIndex!=oldRowIndex||column!=(columns[selectedRow]?:0)))
+            if(remoteFocus&&column>=0&&(newRowIndex!=oldRowIndex||column!=(columns[selectedRow]?:0)))
                 setSelectedPosition(newRowIndex,false,ListRowPresenter.SelectItemViewHolderTask(column))}
     }
     fun focusContent(){
+        verticalGridView?.alignRemoteScroll()
         verticalGridView?.requestFocus()
         verticalGridView?.post{
             if(verticalGridView?.hasFocus()==true){
@@ -215,6 +260,8 @@ class TvRowsFragment:RowsSupportFragment() {
         }
     }
     override fun onDestroyView(){
+        deferredSections=null
+        sectionRevision++;viewportRestore?.close();viewportRestore=null;pendingRowAnchor=null
         if(reuse!=null)rowHolders.forEach{row->
             row.gridView.swapAdapter(null,true)
             row.gridView.setRecycledViewPool(androidx.recyclerview.widget.RecyclerView.RecycledViewPool())
@@ -229,8 +276,8 @@ class TvRowsFragment:RowsSupportFragment() {
     fun atTop()=selectedPosition<=0
     private fun focusRowCards(row:ListRowPresenter.ViewHolder):Boolean {
         val grid=row.gridView
-        return grid.findViewHolderForAdapterPosition(grid.selectedPosition.coerceAtLeast(0))?.itemView?.requestFocus()
-            ?: grid.requestFocus()
+        grid.focusCatalogPosition(grid.focusedCatalogPosition())
+        return true
     }
     fun move(key:Int):Boolean {
         val focus=activity?.currentFocus?:return false
@@ -248,10 +295,12 @@ class TvRowsFragment:RowsSupportFragment() {
                 return row.headerViewHolder?.view?.findViewWithTag<View>(tile.action)?.requestFocus()==true
             }
         }
+        verticalGridView?.alignRemoteScroll()
+        grid.alignRemoteScroll()
         if(key!=KeyEvent.KEYCODE_DPAD_LEFT&&key!=KeyEvent.KEYCODE_DPAD_RIGHT)return false
-        val at=grid.selectedPosition.coerceAtLeast(0);val last=(grid.adapter?.itemCount?:0)-1
+        val at=grid.focusedCatalogPosition();val last=(grid.adapter?.itemCount?:0)-1
         if(last<0)return true
-        grid.setSelectedPosition((at+if(key==KeyEvent.KEYCODE_DPAD_LEFT)-1 else 1).coerceIn(0,last));return true
+        grid.focusCatalogPosition((at+if(key==KeyEvent.KEYCODE_DPAD_LEFT)-1 else 1).coerceIn(0,last));return true
     }
 }
 
@@ -301,7 +350,7 @@ class TvGridFragment:VerticalGridSupportFragment() {
     }
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
-        setGridPresenter(VerticalGridPresenter(FocusHighlight.ZOOM_FACTOR_NONE,false).apply{setNumberOfColumns(columns);setShadowEnabled(false)})
+        setGridPresenter(AxisLockedGridPresenter().apply{setNumberOfColumns(columns);setShadowEnabled(false)})
         adapter=cards
         onItemViewClickedListener=OnItemViewClickedListener{_,item,_,_->(item as? TvTile)?.let{click?.invoke(it)}}
         setOnItemViewSelectedListener(OnItemViewSelectedListener{_,item,_,_->if(!updating)(item as? TvTile)?.let{tile->
@@ -315,7 +364,7 @@ class TvGridFragment:VerticalGridSupportFragment() {
     fun resetSelection(){resetNext=true;selected=0;preferredColumn=null}
     fun show(next:List<TvTile>){
         if(values==next&&!resetNext){applyRestoredFocus();return}
-        val focused=hasContentFocus();val old=if(resetNext)null else values.getOrNull(selected)
+        val focused=hasContentFocus()&&vertical?.isInTouchMode!=true;val old=if(resetNext)null else values.getOrNull(selected)
         val previous=selected
         if(resetNext){restoreKey=null;focusRequested=false;focusOrigin=null}
         val index=restoreKey?.let{k->next.indexOfFirst{it.key==k}}?.takeIf{it>=0}?:old?.let{tile->next.indexOfFirst{sameVisibleContent(tile,it)}}?.takeIf{it>=0}
@@ -331,6 +380,7 @@ class TvGridFragment:VerticalGridSupportFragment() {
     override fun onViewCreated(view:View,state:Bundle?){
         super.onViewCreated(view,state)
         vertical=view.findViewById<VerticalGridView>(androidx.leanback.R.id.browse_grid)?.apply{
+            configureCatalogScroll()
             if(columns!=2)reuse?.let{shared->
                 (adapter as? ItemBridgeAdapter)?.presenterMapper=shared.mapper
                 setRecycledViewPool(shared.pool)
@@ -357,6 +407,7 @@ class TvGridFragment:VerticalGridSupportFragment() {
         val restored=restoreKey?.let{key->values.indexOfFirst{it.key==key}.takeIf{it>=0}}
         if(restored!=null)selected=restored
         if(!focusRequested){if(restored!=null){v.setSelectedPosition(selected);restoreKey=null};return}
+        v.alignRemoteScroll()
         v.setSelectedPosition(selected,object:ViewHolderTask{
             override fun run(holder:androidx.recyclerview.widget.RecyclerView.ViewHolder){
                 if(v!==vertical||!focusRequested)return
@@ -377,6 +428,7 @@ class TvGridFragment:VerticalGridSupportFragment() {
     fun hasContentFocus()=vertical?.hasFocus()==true
     fun move(key:Int):Boolean {
         if(!hasContentFocus()||values.isEmpty())return false
+        selected=vertical?.focusedCatalogPosition()?.coerceIn(0,values.lastIndex)?:selected
         val row=selected/columns
         val column=selected%columns
         val target=when(key){
@@ -396,7 +448,7 @@ class TvGridFragment:VerticalGridSupportFragment() {
         // A short last row may force focus left. Up should return to the previous column.
         preferredColumn=if(key==KeyEvent.KEYCODE_DPAD_DOWN&&target%columns!=(preferredColumn?:column))
             preferredColumn?:column else null
-        selected=target;vertical?.setSelectedPosition(target);return true
+        selected=target;vertical?.focusCatalogPosition(target);return true
     }
     internal fun selectedKey()=values.getOrNull(selected)?.key
 }

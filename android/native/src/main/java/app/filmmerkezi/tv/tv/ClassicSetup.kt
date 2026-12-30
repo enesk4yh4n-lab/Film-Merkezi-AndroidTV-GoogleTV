@@ -21,6 +21,7 @@ internal class ClassicSetup(
     private val prefs=UiPreferences(activity)
     private val distribution=DistributionManager.get(activity)
     private var panel:DistributionPanel?=null
+    private var inputDialog:ClassicDialog?=null
     private val pin=AdultPinPrompt(activity,scope)
     private fun s(id:Int)=activity.getString(id)
     private fun u(value:Float)=ClassicUi.u(activity,value)
@@ -57,6 +58,7 @@ internal class ClassicSetup(
     }
 
     fun draw(){
+        inputDialog?.dismiss();inputDialog=null
         panel?.dispose();panel=null
         removeAllViews()
         val step=prefs.step
@@ -87,7 +89,17 @@ internal class ClassicSetup(
                     }
                 }
             }
-            1->{message(R.string.setup_usage_help);action(s(R.string.setup_next),primary=true){move(2)}}
+            1->{
+                message(R.string.setup_usage_help)
+                message(R.string.input_mode_help)
+                action(s(R.string.input_mode)+" · "+InputModes.label(activity,settings.value.inputMode),R.id.setup_input_mode){
+                    inputDialog=ClassicDialog.Builder(activity).setTitle(R.string.input_mode)
+                        .setSingleChoiceItems(InputModes.values.map{InputModes.label(activity,it)}.toTypedArray(),InputModes.values.indexOf(settings.value.inputMode)){d,i->
+                            d.dismiss();update{it.copy(inputMode=InputModes.values[i])}
+                        }.setNegativeButton(R.string.tv_cancel,null).show()
+                }
+                action(s(R.string.setup_next),primary=true){move(2)}
+            }
             3->{
                 message(R.string.setup_catalog_help)
                 action(s(R.string.settings_merge)+" · "+s(if(settings.value.merge)R.string.settings_on else R.string.settings_off)){
@@ -127,5 +139,6 @@ internal class ClassicSetup(
         return true
     }
 
-    fun dispose(){panel?.dispose();pin.close()}
+    fun dispose(){inputDialog?.dismiss();panel?.dispose();pin.close()}
+    internal fun inputDialogForTest()=inputDialog
 }

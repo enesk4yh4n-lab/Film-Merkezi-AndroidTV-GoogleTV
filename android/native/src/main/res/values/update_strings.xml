@@ -27,6 +27,7 @@
     <string name="updates_repository_enabled">Depo güncellemeleri</string>
     <string name="updates_change_address">Depo adresini değiştir</string>
     <string name="updates_remove_repository">Depoyu kaldır</string>
+    <string name="updates_remove_repository_confirm">Bu depo, depoya ait yüklü eklentiler, bekleyen kurulumlar ve eski eklenti kayıtları birlikte kaldırılacak. İzleme geçmişiniz, Listem ve uygulama ayarlarınız korunacak.</string>
     <string name="updates_cancel_pending">Hazır değişiklikleri iptal et</string>
     <string name="updates_forget_previous">Geri dönüş setini temizle</string>
     <string name="updates_forget_previous_confirm">Önceki paket setine dönüş kaldırılacak. Kurulu paketler ve izleme kayıtları korunacak.</string>

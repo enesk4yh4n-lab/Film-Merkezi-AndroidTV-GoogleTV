@@ -1,0 +1,7 @@
+<resources>
+    <string name="input_mode">Input mode</string>
+    <string name="input_remote">Remote</string>
+    <string name="input_touch">Touch</string>
+    <string name="input_auto">Automatic</string>
+    <string name="input_mode_help">Automatic: tap to activate and swipe to scroll; press a remote key to resume yellow focus navigation. The layout stays the same.</string>
+</resources>

@@ -1,15 +1,16 @@
 # Film Merkezi — Android TV ve Google TV
 
-Film Merkezi Klasik, TV kumandasıyla kullanılan Türkçe bir katalog ve oynatma uygulamasıdır. Ortak film ve dizi araması, Listem, izleme geçmişi, kaldığı yerden devam ve dizi takibi sunar.
+Film Merkezi Klasik, TV kumandası veya dokunmatik ekranla kullanılan Türkçe bir katalog ve oynatma uygulamasıdır. Ortak film ve dizi araması, Listem, izleme geçmişi, kaldığı yerden devam ve dizi takibi sunar.
 
-## Son sürüm: 2.0.1
+## Son sürüm: 2.1.0
 
-- Eski kurulumlardaki eklenti güncelleme sorunları giderildi.
-- Güncelleme Merkezi’ne kayıtları koruyan eklenti kontrolü, onarım ve yeniden kurulum eklendi.
-- Geçmişte aynı dizinin bölümleri tek kartta gösteriliyor; son izlenen bölümden devam ediliyor.
-- Destek Ol ve Seçenekler düğmelerinin hizası düzeltildi.
+- Android telefonlarda mevcut Klasik arayüze dokunmatik kullanım desteği eklendi.
+- Kumanda, Dokunmatik ve Otomatik kullanım biçimleri ayarlara ve kurulum sihirbazına eklendi.
+- Kataloglarda kaydırma konumu ve ana sayfa raflarında kumandayla gezinme düzeltildi.
+- Uyumlu olmayan veya eksik eklentiler için kayıtları koruyan otomatik onarım eklendi.
+- Depolar, kendilerine ait eski eklentilerle birlikte kaldırılabiliyor.
 
-Mevcut uygulamanın üzerine kurabilirsiniz. Eklenti sorunu yaşarsanız Güncelleme Merkezi → Sorun Giderme bölümünü kullanın.
+Mevcut uygulamanın üzerine kurabilirsiniz; Listem, izleme geçmişi ve devam kayıtları korunur.
 
 ## Sürüm güncellemeleri
 
@@ -34,7 +35,7 @@ Mevcut uygulamanın üzerine kurabilirsiniz. Eklenti sorunu yaşarsanız Güncel
 
 ## TV’ye kurulum
 
-Film Merkezi Android TV ve Google TV’de çalışır. Android 6.0 (API 23) ve üzeri gerekir.
+Film Merkezi Android TV ve Google TV’de çalışır. Android telefonlarda da mevcut Klasik yatay arayüz dokunmatik olarak kullanılabilir. Android 6.0 (API 23) ve üzeri gerekir.
 
 ### Downloader ile kurulum
 
@@ -55,6 +56,10 @@ APK’yı [güncel sürüm sayfasından](https://github.com/enesk4yh4n-lab/Film-
 Depo eklemeyi atlarsanız daha sonra **Seçenekler → Güncelleme Merkezi** üzerinden ekleyebilirsiniz.
 
 Güncelleme Merkezi yeni APK ve eklentileri gösterir. APK kurulumu Android’in onay ekranından tamamlanır. Eski deneme imzasıyla kurulan uygulamalar için [kayıt aktarımı kılavuzunu](docs/android-signing-migration.md) kullanın.
+
+### Kumanda ve dokunmatik kullanım
+
+**Seçenekler → Kumanda → Kullanım biçimi** bölümünden Kumanda, Dokunmatik veya Otomatik seçilebilir. Varsayılan Otomatik seçeneği son kullanılan girişe göre geçiş yapar. Aynı seçim ilk kurulum sihirbazında da bulunur.
 
 ### Eklenti sistemi
 

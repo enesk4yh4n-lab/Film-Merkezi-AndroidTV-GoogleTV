@@ -148,6 +148,7 @@
     <string name="updates_repository_enabled">Repository updates</string>
     <string name="updates_change_address">Change repository address</string>
     <string name="updates_remove_repository">Remove repository</string>
+    <string name="updates_remove_repository_confirm">This repository, its installed plugins, pending installations and old plugin records will be removed together. Your watch history, My List and app settings will be kept.</string>
     <string name="updates_cancel_pending">Cancel prepared changes</string>
     <string name="updates_forget_previous">Clear rollback set</string>
     <string name="updates_forget_previous_confirm">The previous package set will be erased. Installed packages and watch records are kept.</string>

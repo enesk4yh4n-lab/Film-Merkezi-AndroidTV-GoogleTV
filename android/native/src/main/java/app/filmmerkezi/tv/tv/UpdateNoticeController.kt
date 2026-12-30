@@ -32,7 +32,8 @@ internal class UpdateNoticeController(private val activity:Activity,parent:Corou
                 showWithdrawals(withdrawals);continue
             }
             if(withdrawalPopup?.showing==true)continue
-            if(canShow()&&popup?.showing!=true&&restartDialog?.isShowing!=true&&installReady&&!manager.restartPromptShown){
+            if(manager.pluginInstall.value.automatic||PluginAutoRepair.quietNotices(manager.store.snapshot()))continue
+            if(canShow()&&popup?.showing!=true&&restartDialog?.isShowing!=true&&installReady&&!manager.restartPromptShown&&!PluginAutoRepair.quietRestart(manager.store.snapshot())){
                 if(withContext(Dispatchers.IO){manager.pluginRestartState()!=PluginRestartState.READY}){installReady=false;continue}
                 manager.restartPromptShown=true
                 restartDialog=pluginRestartDialog(activity,restart={scope.launch{

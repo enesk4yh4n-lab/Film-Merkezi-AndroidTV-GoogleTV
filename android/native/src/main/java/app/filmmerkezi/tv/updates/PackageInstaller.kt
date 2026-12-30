@@ -114,6 +114,8 @@ class PackageInstaller(private val manager:DistributionManager) {
                 // Keep the accepted set available while its replacement is downloaded.
                 val used=objects.listFiles().orEmpty().filter{it!=target}.sumOf{it.length()}
                 require(used+m.size<=128L*1024*1024){"Eklenti alanı dolu; Sorun Giderme bölümünü açın"}
+                // Do not remove even a damaged old object until a replacement can fit with journal headroom.
+                require(manager.packageSpace(objects)>=m.size.toLong()+1024*1024){"Eklenti alanı dolu; boş alan açıp Sorun Giderme bölümünden yeniden deneyin"}
                 if(target.exists())check(target.delete()){"Bozuk eklenti dosyası temizlenemedi"}
                 val temporary=File(objects,"download-${m.hash}.jar")
                 try{onState(InstallProgress(InstallPhase.DOWNLOADING,m.name,completed,total));manager.transport.download(c.repo.getString("url").substringBeforeLast('/')+"/"+m.artifact,temporary,m.size,m.hash){progress(m.name,it);onState(InstallProgress(InstallPhase.DOWNLOADING,m.name,completed+it,total))};onState(InstallProgress(InstallPhase.VERIFYING,m.name,completed+m.size,total));validateArtifact(temporary,m);require(temporary.renameTo(target)){"Doğrulanan paket yerleştirilemedi"}}finally{temporary.delete()}
@@ -125,7 +127,12 @@ class PackageInstaller(private val manager:DistributionManager) {
         PackageSets.validate(state,staged,manager.installedCode,Build.VERSION.SDK_INT)
         currentCoroutineContext().ensureActive()
         withContext(NonCancellable){manager.store.commit{current->require(current.getJSONObject("packages").toString()==state.getJSONObject("packages").toString()){ "Kurulum sirasinda paket seti degisti; tekrar deneyin" };require(current.optJSONObject("pending")?.toString()==state.optJSONObject("pending")?.toString()){ "Hazir paket seti degisti; tekrar deneyin" };PackageSets.validate(current,staged,manager.installedCode,Build.VERSION.SDK_INT);current.put("pending",staged)
-            if(finishJob){if(remaining==null)current.remove("installJob")else current.put("installJob",remaining)}
+            if(finishJob){
+                if(remaining==null) {
+                    current.remove("installJob")
+                    current.optJSONObject(PluginAutoRepair.FIELD)?.takeIf{it.optBoolean("ownsJob")}?.apply{put("phase","prepared");remove("problem")}
+                } else current.put("installJob",remaining)
+            }
         }}
     }
 
@@ -228,9 +235,48 @@ class PackageInstaller(private val manager:DistributionManager) {
         }
     }
 
-    private fun requireNotOlder(set:JSONObject,c:Candidate){
+    /** Prepare a subset without resetting accepted packages or deleting unrelated objects. */
+    internal suspend fun beginAutoRepairJob(plan:List<Candidate>,selection:JSONArray,journal:JSONObject)=mutex.withLock {
+        require(plan.isNotEmpty())
+        check(PluginGenerationStore(manager.store.directory).pinnedEntries().isEmpty()){"Önce oynatmayı kapatın"}
+        val state=manager.store.snapshot()
+        require(!state.has("installJob")&&!state.has("pending")&&!manager.store.restartRequired)
+        val staged=JSONObject(state.getJSONObject("packages").toString())
+        val enabled=JSONObject()
+        for(i in 0 until selection.length()) {
+            val item=selection.getJSONObject(i)
+            val key=item.getString("publisher")+"/"+item.getString("id")
+            enabled.put(key,item.optBoolean("enabled",true))
+        }
+        val entries=JSONObject()
+        plan.forEach { candidate ->
+            requireNotOlder(staged,candidate,repairing=true)
+            replaceRecord(staged,candidate)
+            val remembered=(0 until selection.length()).map(selection::getJSONObject).firstOrNull{item->
+                item.getString("repo")==candidate.repo.getString("key")&&
+                    (item.getString("id")==candidate.manifest.id||item.optString("site").isNotBlank()&&item.optString("site")==candidate.manifest.site?.optString("id"))
+            }
+            remembered?.let{enabled.put(candidate.identity,it.optBoolean("enabled",true))}
+            entries.put(candidate.identity,record(candidate).put("name",candidate.manifest.name)
+                .put("status","waiting").put("replaces",JSONArray(candidate.replaces)))
+        }
+        PackageSets.validate(state,staged,manager.installedCode,Build.VERSION.SDK_INT)
+        manager.store.commit { current ->
+            require(current.getJSONObject("packages").toString()==state.getJSONObject("packages").toString())
+            require(!current.has("installJob")&&!current.has("pending")&&!manager.store.restartRequired)
+            current.put("installJob",entries).put(PluginAutoRepair.FIELD,JSONObject(journal.toString())
+                .put("phase","downloading").put("ownsJob",true).put("enabled",enabled))
+        }
+    }
+
+    private fun requireNotOlder(set:JSONObject,c:Candidate,repairing:Boolean=false){
         val existing=set.optJSONObject(c.identity)?:return
         val raw=existing.getString("manifest").toByteArray(Charsets.UTF_8)
+        if(repairing) {
+            // A tampered local manifest is not an immutable signed version declaration.
+            val repo=manager.store.snapshot().getJSONObject("repositories").getJSONObject(existing.getString("repo"))
+            if(runCatching{UpdateProtocol.verify(raw,existing.getString("signature"),repo.getString("publicKey"))}.isFailure)return
+        }
         val previous=UpdateProtocol.module(raw)
         val comparison=UpdateProtocol.compare(c.manifest.version,previous.version)
         require(comparison>0||comparison==0&&(raw.contentEquals(c.raw)||
@@ -248,6 +294,7 @@ class PackageInstaller(private val manager:DistributionManager) {
             UpdateProtocol.verify(raw,signature,repo.getString("publicKey"))
             val module=UpdateProtocol.module(raw)
             require(module.hash==e.getString("artifact")&&module.minApp<=manager.installedCode&&module.minSdk<=Build.VERSION.SDK_INT)
+            require(PackageAvailability.decisions(repo)[module.id]?.blocks(module.version)!=true){"${module.id.uppercase()} yayından kaldırıldı"}
             Candidate(repo,module,raw,signature,e.getJSONArray("replaces").let{a->List(a.length()){a.getString(it)}}).also{require(it.identity==key)}
         }.toList()
     }
@@ -300,7 +347,7 @@ class PackageInstaller(private val manager:DistributionManager) {
             if(!add(root))continue
             val next=JSONObject(staged.toString())
             for(key in needed){val c=plan.getValue(key)
-                requireNotOlder(next,c)
+                requireNotOlder(next,c,repairing=state.optJSONObject(PluginAutoRepair.FIELD)?.optBoolean("ownsJob")==true)
                 replaceRecord(next,c)
             }
             if(runCatching{PackageSets.validate(state,next,manager.installedCode,Build.VERSION.SDK_INT)}.isFailure)continue
@@ -311,6 +358,7 @@ class PackageInstaller(private val manager:DistributionManager) {
         require(!requireAll||used.size==plan.size){"Seçilen eklentilerin tamamı doğrulanamadı"}
         used.forEach{entries.remove(it)}
         PluginRepairState.applyEnabled(state,staged)
+        PluginAutoRepair.applyEnabled(state,staged)
         commitStaged(state,staged,entries.takeIf{it.length()>0},true)
     }
 
@@ -342,9 +390,15 @@ class PackageInstaller(private val manager:DistributionManager) {
             }
         }
     }
-    suspend fun activate(){manager.store.commit{s->val pending=s.optJSONObject("pending")?:error("Hazir paket yok");PackageSets.validate(s,pending,manager.installedCode,Build.VERSION.SDK_INT);PackageSets.rememberSites(s,s.getJSONObject("packages"),pending);s.put("previous",s.getJSONObject("packages")).put("packages",pending).put("bootPending",false).put("needsBoot",true);s.remove("pending")}}
+    suspend fun activate(){manager.store.commit{s->val pending=s.optJSONObject("pending")?:error("Hazir paket yok");PackageSets.validate(s,pending,manager.installedCode,Build.VERSION.SDK_INT);PackageSets.rememberSites(s,s.getJSONObject("packages"),pending);s.put("previous",s.getJSONObject("packages")).put("packages",pending).put("bootPending",false).put("needsBoot",true);s.remove("pending");s.optJSONObject(PluginAutoRepair.FIELD)?.put("phase","verifying")}}
     fun removalPlan(identity:String):PluginRemoval {val state=manager.store.snapshot();return PluginRemovals.plan(state.optJSONObject("pending")?:state.getJSONObject("packages"),identity)}
     suspend fun remove(identity:String)=remove(removalPlan(identity),false)
+    internal suspend fun removeRepository(key:String)=mutex.withLock{
+        check(PluginGenerationStore(manager.store.directory).pinnedEntries().isEmpty()){"Önce oynatıcıdan çıkın"}
+        manager.store.commit{RepositoryRemoval.apply(it,key)}
+        // Metadata removal is already durable. Failed file cleanup can be retried independently.
+        runCatching{collectGarbage()}.onFailure(manager::recordIssue)
+    }
     suspend fun remove(plan:PluginRemoval,includeUnused:Boolean)=mutex.withLock{manager.store.commit{s->
         val next=PluginRemovals.apply(s.optJSONObject("pending")?:s.getJSONObject("packages"),plan,includeUnused)
         PackageSets.validate(s,next,manager.installedCode,Build.VERSION.SDK_INT);s.put("pending",next)
@@ -359,8 +413,9 @@ class PackageInstaller(private val manager:DistributionManager) {
     suspend fun cleanup():Long=mutex.withLock{val before=File(manager.store.directory,"objects").listFiles().orEmpty().sumOf{it.length()};collectGarbage();before-File(manager.store.directory,"objects").listFiles().orEmpty().sumOf{it.length()}}
     suspend fun accept(){manager.store.commit{
         it.put("bootPending",false);it.remove("runtimeError")
+        if(it.optJSONObject(PluginAutoRepair.FIELD)?.optString("phase")=="verifying")it.remove(PluginAutoRepair.FIELD)
         if(PluginRepairState.completed(it)){it.remove("pluginRepair");it.remove("quarantinedPackages")}
     }}
-    suspend fun recover(){manager.store.commit{s->if(s.optBoolean("bootPending")){s.put("packages",s.optJSONObject("previous")?:JSONObject()).put("bootPending",false).put("recovered",true);s.remove("needsBoot")}}}
+    suspend fun recover(){manager.store.commit{s->if(s.optBoolean("bootPending")){s.put("packages",s.optJSONObject("previous")?:JSONObject()).put("bootPending",false).put("recovered",true);s.remove("needsBoot");s.optJSONObject(PluginAutoRepair.FIELD)?.put("phase","failed")?.put("problem","BOOT")}}}
     suspend fun rollback(){manager.store.commit{s->val previous=s.optJSONObject("previous")?:error("Onceki paket seti yok");PackageSets.validate(s,previous,manager.installedCode,Build.VERSION.SDK_INT);s.put("pending",previous)}}
 }

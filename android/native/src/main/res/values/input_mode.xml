@@ -1,0 +1,8 @@
+<resources>
+    <string name="input_mode">Kullanım biçimi</string>
+    <string name="input_remote">Kumanda</string>
+    <string name="input_touch">Dokunmatik</string>
+    <string name="input_auto">Otomatik</string>
+    <string name="input_mode_help">Otomatik: dokununca doğrudan seçin ve kaydırın; kumandaya basınca sarı odakla gezinmeye devam edin. Görünüm değişmez.</string>
+    <item name="setup_input_mode" type="id" />
+</resources>

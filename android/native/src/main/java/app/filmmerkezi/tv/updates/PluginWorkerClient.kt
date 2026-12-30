@@ -151,10 +151,27 @@ internal suspend fun verifyPluginStartup(reconnect:()->Unit,probe:suspend ()->Un
 }
 
 object ModuleRuntime {
+    private val activeCalls=java.util.concurrent.atomic.AtomicInteger()
+    internal val inFlight get()=activeCalls.get()
     @Volatile private var prepared=false
     private var client:PluginWorkerClient?=null
     private var generationDirectory:java.io.File?=null
-    @Synchronized fun prepare(context:Context){if(prepared)return
+    @Synchronized fun prepare(context:Context){if(prepared){
+        val manager=DistributionManager.get(context)
+        val saved=manager.store.snapshot()
+        if(saved.optJSONObject(PluginAutoRepair.FIELD)?.optString("phase")=="prepared"&&saved.has("pending")&&
+            inFlight==0&&!app.filmmerkezi.tv.PlaybackSession.hasActivePlayback()&&
+            PluginGenerationStore(manager.store.directory).pinnedEntries().isEmpty()) {
+            runBlocking(Dispatchers.IO) {
+                PackageInstaller(manager).activate()
+                manager.store.commit{it.remove("needsBoot");it.put("bootPending",true)}
+            }
+            stop();register(manager.store.snapshot())
+            client=PluginWorkerClient(context.applicationContext,manager)
+            CoroutineScope(SupervisorJob()+Dispatchers.IO).launch{runCatching{client!!.verifyBoot()}}
+        }
+        return
+    }
         if(app.filmmerkezi.tv.BuildConfig.MIGRATION){Sites.installed(Sites.defaults);prepared=true;return}
         val manager=DistributionManager.get(context);val installer=PackageInstaller(manager)
         generationDirectory=manager.store.directory
@@ -167,6 +184,8 @@ object ModuleRuntime {
                 for(name in listOf("pending","previous","installJob","needsBoot","bootPending","runtimeError"))state.remove(name)
             }
             if(manager.store.snapshot().optBoolean("bootPending"))installer.recover()
+            val pendingState=manager.store.snapshot()
+            if(pendingState.has("pending")&&pendingState.optJSONObject(PluginAutoRepair.FIELD)?.optString("phase")=="prepared")installer.activate()
             if(manager.store.snapshot().optBoolean("needsBoot"))manager.store.commit{it.remove("needsBoot");it.put("bootPending",true)}
         }
         try{register(manager.store.snapshot())}catch(e:Exception){
@@ -174,7 +193,7 @@ object ModuleRuntime {
             Sites.installed(emptyList())
             runBlocking(Dispatchers.IO){manager.store.commit{it.put("runtimeError",e.message?:"Eklenti seti doğrulanamadı")}}
         }
-        client=PluginWorkerClient(context.applicationContext,manager);PluginGateway.remote={site,type,operation,payload->client!!.call(site,type,operation,payload)};prepared=true
+        client=PluginWorkerClient(context.applicationContext,manager);PluginGateway.remote={site,type,operation,payload->activeCalls.incrementAndGet();try{client!!.call(site,type,operation,payload)}finally{activeCalls.decrementAndGet()}};prepared=true
         CoroutineScope(SupervisorJob()+Dispatchers.IO).launch{runCatching{client!!.verifyBoot()}}
     }
     fun register(state:JSONObject){

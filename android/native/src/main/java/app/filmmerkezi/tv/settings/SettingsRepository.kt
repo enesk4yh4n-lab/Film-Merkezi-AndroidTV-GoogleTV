@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 enum class SourceScanProfile { SELECTED, BACKUP, MENU }
+enum class InputMode { AUTO, REMOTE, TOUCH }
 
 internal val homeRowOrder=listOf("continue","following","movies","series","animation","collections","drama-short","library")
 
@@ -22,7 +23,8 @@ data class AppSettings(
     val entry:String="ASK",val resumeRewind:Int=5,val diagnostics:Boolean=false,
     val player:PlaybackSettings=PlaybackSettings(),val siteAddresses:Map<String,SiteAddress> = emptyMap(),
     val searchSuggestions:Boolean=false,val suggestionSite:String="",val showPosters:Boolean=true,
-    val matchingMode:MatchingMode=MatchingMode.SMART,val rememberTracks:Boolean=true,val sourceScan:SourceScanProfile=SourceScanProfile.BACKUP
+    val matchingMode:MatchingMode=MatchingMode.SMART,val rememberTracks:Boolean=true,val sourceScan:SourceScanProfile=SourceScanProfile.BACKUP,
+    val inputMode:InputMode=InputMode.AUTO
 ) {
     fun installedSites()=Sites.orderedInstalled(siteOrder)
     fun catalog()=CatalogRequestOptions(merge,hideAdult,installedSites().map{it.id}.filter{it !in disabledCatalog},matchingMode)
@@ -72,10 +74,11 @@ object SettingsCodec {
                 values.i("subtitleBackground",0).coerceIn(0,2),values.i("subtitleBottom",8).takeIf{it in listOf(5,8,12,16)}?:8),SiteAddresses.decode(values["siteAddresses"]),
             searchSuggestions=values.b("searchSuggestions",false),suggestionSite=values.s("suggestionSite",""),
             showPosters=values.b("showPosters",true),matchingMode=en(values.s("matchingMode","SMART"),MatchingMode.SMART),
-            rememberTracks=values.b("rememberTracks",true),sourceScan=en(values.s("sourceScan","BACKUP"),SourceScanProfile.BACKUP))
+            rememberTracks=values.b("rememberTracks",true),sourceScan=en(values.s("sourceScan","BACKUP"),SourceScanProfile.BACKUP),
+            inputMode=en(values.s("inputMode","AUTO"),InputMode.AUTO))
     }
     fun fields(v:AppSettings):Map<String,Any> = linkedMapOf(
-        "schema" to 3,"searchSuggestions" to v.searchSuggestions,"suggestionSite" to v.suggestionSite,"showPosters" to v.showPosters,
+        "schema" to 3,"inputMode" to v.inputMode.name,"searchSuggestions" to v.searchSuggestions,"suggestionSite" to v.suggestionSite,"showPosters" to v.showPosters,
         "matchingMode" to v.matchingMode.name,"rememberTracks" to v.rememberTracks,"sourceScan" to v.sourceScan.name,
         "siteAddresses" to SiteAddresses.encode(v.siteAddresses),"startScreen" to v.startScreen,"largeText" to v.largeText,"exitConfirmation" to v.exitConfirmation,
         "hiddenRows" to v.hiddenRows,"rowOrder" to v.rowOrder.joinToString("|"),"merge" to v.merge,"hideAdult" to v.hideAdult,

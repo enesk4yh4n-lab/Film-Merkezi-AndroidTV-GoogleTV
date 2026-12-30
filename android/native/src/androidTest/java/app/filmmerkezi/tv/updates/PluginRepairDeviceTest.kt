@@ -23,7 +23,7 @@ import java.util.zip.ZipOutputStream
 
 /** Isolated package-state tests. Synthetic ZIPs are never loaded as executable plugins. */
 class PluginRepairDeviceTest {
-    private class Fixture {
+    internal class Fixture {
         private val app=InstrumentationRegistry.getInstrumentation().targetContext
         private val folder=File(app.cacheDir,"plugin-repair-test-"+UUID.randomUUID()).apply{mkdirs()}
         val context=object:ContextWrapper(app) {
@@ -83,7 +83,12 @@ class PluginRepairDeviceTest {
                 .code(if(failed)503 else if(bytes==null)404 else 200).message("Fixture")
                 .body((if(failed)ByteArray(0)else bytes?:ByteArray(0)).toResponseBody()).build()
         }.build()
-        fun manager()=DistributionManager(context,UpdateTransport(context,client),publicKey)
+        fun manager(packageSpace:(File)->Long={it.usableSpace})=DistributionManager(context,UpdateTransport(context,client),publicKey,packageSpace)
+        fun advanceRevision(value:Long){
+            val raw=JSONObject(index.toString(Charsets.UTF_8)).put("revision",value).toString().toByteArray()
+            replies[UpdateProtocol.INDEX]=raw
+            replies[UpdateProtocol.INDEX.removeSuffix(".json")+".sig"]=signature(raw).toByteArray()
+        }
         val preserved=DataTransferStore.DATABASES.map{context.getDatabasePath(it)}+
             listOf(File(context.filesDir,"user-iptv.json"),File(context.filesDir,"settings-sentinel.json"))
         init {
@@ -104,6 +109,28 @@ class PluginRepairDeviceTest {
             manager.store.commit{it.getJSONObject("repositories").put(repoKey,repo);it.getJSONObject("packages").put(identity,entry)}
             File(manager.store.directory,"objects").mkdirs()
             File(manager.store.directory,"objects/${UpdateProtocol.sha(oldArtifact)}.jar").writeBytes(oldArtifact)
+        }
+        suspend fun corruptCurrentMetadata(manager:DistributionManager) {
+            val altered=JSONObject(nextManifest.toString(Charsets.UTF_8)).put("name","Altered local record")
+            manager.store.commit { state ->state.getJSONObject("packages").getJSONObject(identity)
+                .put("manifest",altered.toString()).put("signature",signature(nextManifest)).put("artifact",UpdateProtocol.sha(newArtifact)) }
+            File(manager.store.directory,"objects/${UpdateProtocol.sha(newArtifact)}.jar").writeBytes(newArtifact)
+        }
+        fun corruptOld(manager:DistributionManager) {
+            File(manager.store.directory,"objects/${UpdateProtocol.sha(oldArtifact)}.jar").writeText("corrupt")
+        }
+        suspend fun addHealthy(manager:DistributionManager):String {
+            val artifact=archive("healthy")
+            val metadata=manifest("1.0.0",artifact).put("id","healthy-site")
+                .put("site",JSONObject().put("id","healthy-site").put("name","Healthy").put("base",rootUrl))
+            metadata.getJSONObject("artifact").put("path","packages/healthy-site/1.0.0/plugin.jar")
+            val raw=metadata.toString().toByteArray()
+            val key="$publisher/healthy-site"
+            val record=JSONObject().put("repo",repoKey).put("manifest",raw.toString(Charsets.UTF_8))
+                .put("signature",signature(raw)).put("artifact",UpdateProtocol.sha(artifact)).put("enabled",true)
+            manager.store.commit{it.getJSONObject("packages").put(key,record)}
+            File(manager.store.directory,"objects/${UpdateProtocol.sha(artifact)}.jar").writeBytes(artifact)
+            return key
         }
         suspend fun await(manager:DistributionManager) {
             withTimeout(30000){while(manager.pluginInstall.value.busy)delay(20)}

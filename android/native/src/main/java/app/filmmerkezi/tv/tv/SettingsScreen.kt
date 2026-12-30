@@ -55,7 +55,10 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
         val content=LinearLayout(c);val categories=LinearLayout(c).apply{orientation=VERTICAL;setPadding(0,u(10f),u(14f),0)}
         val names=listOf("general" to R.string.settings_general,"catalog" to R.string.settings_catalog,"playback" to R.string.settings_playback,"video" to R.string.settings_video,"audio" to R.string.settings_audio,"iptv" to R.string.iptv_settings,"updates" to R.string.updates_title,"remote" to R.string.settings_remote,"storage" to R.string.settings_storage,"about" to R.string.settings_about,"support" to R.string.support_action)
         names.forEach{(key,label)->val b=ClassicUi.button(c,s(label)){select(key,true)};b.tag="settings-category:$key";b.maxLines=2;b.gravity=Gravity.START or Gravity.CENTER_VERTICAL
-            b.setOnFocusChangeListener{_,has->if(has)select(key,false)}
+            b.setOnFocusChangeListener{_,has->
+                val pointer=(activity as? TvActivity)?.inputController?.touchPreferred==true
+                if(has&&!pointer)select(key,false)
+            }
             b.setOnKeyListener{_,code,e->if(e.action!=KeyEvent.ACTION_DOWN)false else if(pendingOption?.first==category&&(code==KeyEvent.KEYCODE_DPAD_UP||code==KeyEvent.KEYCODE_DPAD_DOWN)){
                 if(code==KeyEvent.KEYCODE_DPAD_UP&&pendingOption?.second==0){focusRequest++;pendingOption=null;returnToOptions=true;backButton.requestFocus()}
                 else focusOptions(((pendingOption?.second?:0)+if(code==KeyEvent.KEYCODE_DPAD_UP)-1 else 1).coerceIn(0,(adapter.rows.size-1).coerceAtLeast(0)));true
@@ -180,6 +183,11 @@ internal class SettingsScreen(c:android.app.Activity,private val scope:Coroutine
                 row("connection",R.string.settings_connection,help=s(R.string.settings_connection_help)){information(R.string.settings_connection){maintenance.connections(repository.value)}}
             }
             "remote"->{
+                row("input-mode",R.string.input_mode,InputModes.label(context,v.inputMode),s(R.string.input_mode_help)){
+                    choose(R.string.input_mode,InputModes.values.map{InputModes.label(context,it)},InputModes.values.indexOf(v.inputMode)){i->
+                        update{it.copy(inputMode=InputModes.values[i])}
+                    }
+                }
                 val steps=listOf(5,10,15,30)
                 row("seek",R.string.settings_seek,context.getString(R.string.settings_seconds,v.player.seekSeconds)){choose(R.string.settings_seek,steps.map{context.getString(R.string.settings_seconds,it)},steps.indexOf(v.player.seekSeconds)){i->update{it.copy(player=it.player.copy(seekSeconds=steps[i]))}}}
                 row("accelerate",R.string.settings_accelerate,on(v.player.accelerate)){update{it.copy(player=it.player.copy(accelerate=!it.player.accelerate))}}

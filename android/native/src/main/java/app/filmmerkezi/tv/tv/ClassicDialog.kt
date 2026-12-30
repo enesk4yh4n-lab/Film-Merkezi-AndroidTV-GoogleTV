@@ -14,7 +14,7 @@ import app.filmmerkezi.tv.R
 /** Classic application menus, including forms. No platform alert/list/choice popup. */
 internal class ClassicDialog private constructor(private val spec:Builder):Dialog(spec.activity) {
     private val activity=spec.activity
-    private val origin=activity.currentFocus
+    private val origin=InputModes.origin(activity)
     private var choices=spec.items.toList()
     private val checked=BooleanArray(choices.size){if(spec.multiple!=null)spec.multiple!!.getOrElse(it){false}else it==spec.selected}
     private val buttons=mutableMapOf<Int,Button>()
@@ -99,6 +99,7 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
         if(buttons.isNotEmpty())root.addView(footer)
         root.addView(ClassicUi.text(activity,activity.getString(R.string.ux_panel_hint),10f,ClassicUi.muted),LinearLayout.LayoutParams(-1,-2).apply{topMargin=u(10)})
         setContentView(root);setCanceledOnTouchOutside(false)
+        InputModes.install(activity,window)
         window?.apply{setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);setDimAmount(0.62f);setGravity(Gravity.CENTER);attributes=attributes.apply{windowAnimations=0}}
         setOnDismissListener{closed?.invoke();origin?.takeIf{it.isShown}?.post{origin.requestFocus()}}
     }
@@ -180,10 +181,10 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
     private fun focusChoice(index:Int){
         if(choices.isEmpty())return
         val target=index.coerceIn(0,choices.lastIndex)
-        recycler.findViewHolderForAdapterPosition(target)?.itemView?.let{if(it.top>=0&&it.bottom<=recycler.height){it.requestFocus();return}}
+        recycler.findViewHolderForAdapterPosition(target)?.itemView?.let{if(it.top>=0&&it.bottom<=recycler.height){InputModes.anchor(activity,window,it);it.requestFocus();return}}
         recycler.scrollToPosition(target)
         recycler.addOnLayoutChangeListener(object:View.OnLayoutChangeListener{
-            override fun onLayoutChange(v:View,l:Int,t:Int,r:Int,b:Int,ol:Int,ot:Int,or:Int,ob:Int){recycler.removeOnLayoutChangeListener(this);recycler.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus()}
+            override fun onLayoutChange(v:View,l:Int,t:Int,r:Int,b:Int,ol:Int,ot:Int,or:Int,ob:Int){recycler.removeOnLayoutChangeListener(this);recycler.findViewHolderForAdapterPosition(target)?.itemView?.let{InputModes.anchor(activity,window,it);it.requestFocus()}}
         });recycler.requestLayout()
     }
     override fun show(){
@@ -195,12 +196,18 @@ internal class ClassicDialog private constructor(private val spec:Builder):Dialo
             val target=spec.initialChoice
             if(target!=null)focusChoice(target)else{
                 val index=checked.indexOfFirst{it}.coerceAtLeast(0);recycler.scrollToPosition(index)
-                recycler.post{recycler.findViewHolderForAdapterPosition(index)?.itemView?.requestFocus()}
+                recycler.post{focusChoice(index)}
             }
         }else {
             val first=spec.content?.getFocusables(View.FOCUS_FORWARD)?.firstOrNull{it !is ViewGroup&&it.isShown&&it.isEnabled}
             if(first?.requestFocus()!=true&&spec.content?.requestFocus(View.FOCUS_DOWN)!=true)buttons[DialogInterface.BUTTON_POSITIVE]?.requestFocus()
         }
+    }
+    override fun dismiss(){
+        // Restore a pointer-opened dialog's real invoking control before Android
+        // assigns focus to the owner's first category when its window returns.
+        origin?.takeIf{it.isAttachedToWindow&&it.isShown&&it.isEnabled}?.requestFocus()
+        super.dismiss()
     }
     class Builder(internal val activity:Activity){
         internal var title="";internal var message="";internal var content:View?=null

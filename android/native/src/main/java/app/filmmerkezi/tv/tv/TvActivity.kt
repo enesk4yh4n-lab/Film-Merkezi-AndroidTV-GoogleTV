@@ -209,10 +209,12 @@ internal var firstContent:View?=null
 
     override fun attachBaseContext(newBase:android.content.Context){super.attachBaseContext(UiPreferences.localized(newBase))}
 
+    internal val inputController by lazy{NativeInputController{settings.value.inputMode}}
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         QaCatalogFrame.phase("activity-created")
         if(dataFactoryForTests==null)try{app.filmmerkezi.tv.updates.DataTransferStore(this).applyPending()?.let{Toast.makeText(this,it,Toast.LENGTH_LONG).show()}}catch(e:Exception){Toast.makeText(this,e.message,Toast.LENGTH_LONG).show()}
+        if(dataFactoryForTests==null)app.filmmerkezi.tv.updates.ModuleRuntime.prepare(applicationContext)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         services=TvServices.get(this);data=dataFactoryForTests?.invoke(this)?:services;settings=services.settings;settings.reload()
@@ -223,6 +225,7 @@ internal var firstContent:View?=null
         Posters.initialize(this,services)
         QaCatalogFrame.phase("posters-ready")
         host=FrameLayout(this);setContentView(host)
+        inputController.install(window)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(host){_,insets->
             val visible=insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())
             if(keyboardVisible&&!visible)showSuggestions()
@@ -271,10 +274,21 @@ internal var firstContent:View?=null
                 delay(3000)
                 distributionStartupReady=true
                 startUpdateNotices()
-                while(isActive){if(foreground)distribution.foreground(playback.active||entryBusy||pendingCheckpoint!=null);delay(60000)}
+                val owner=java.lang.ref.WeakReference(this@TvActivity)
+                while(isActive){
+                    if(foreground){
+                        distribution.foreground(playback.active||entryBusy||pendingCheckpoint!=null)
+                        distribution.autoRepairForeground { owner.get()?.let{a->
+                            a.foreground&&!a.playback.active&&!a.entryBusy&&a.pendingCheckpoint==null&&
+                                !a.finishBusy&&a.current.screen!=TvScreen.LIVE_TV&&!a.setupShowing
+                        }==true }
+                    }
+                    delay(60000)
+                }
             }
         }
         scope.launch{var previous=settings.value;settings.changes.collect{v->
+            if(v.inputMode!=previous.inputMode)inputController.refresh()
             if(v.showPosters!=previous.showPosters&&!playback.active){
                 if(v.showPosters)Glide.with(this@TvActivity).resumeRequestsRecursive()
                 else Glide.with(this@TvActivity).pauseRequestsRecursive()
@@ -820,7 +834,7 @@ internal fun applyPlayerSettings()=playbackSettings.applyPlayerSettings()
         if(current.screen!=TvScreen.HOME&&current.screen!=TvScreen.DETAIL)library=emptyList()
     }
     override fun onLowMemory(){super.onLowMemory();onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE)}
-    override fun onDestroy(){liveTv?.dispose();setupView?.dispose();subtitleAppearance?.close();settingsScreen?.dispose();classicOverlay?.close();neighbourJob?.cancel();cancelSources();cancelWork();nextEpisodeJob?.cancel();playerControls?.close();mediaButtons.close();dialog?.dismiss();saveProgress();playback.close();prioritizePlayback(false);heroImage?.let{Posters.clear(it)};scope.cancel();super.onDestroy()}
+    override fun onDestroy(){inputController.close();liveTv?.dispose();setupView?.dispose();subtitleAppearance?.close();settingsScreen?.dispose();classicOverlay?.close();neighbourJob?.cancel();cancelSources();cancelWork();nextEpisodeJob?.cancel();playerControls?.close();mediaButtons.close();dialog?.dismiss();saveProgress();playback.close();prioritizePlayback(false);heroImage?.let{Posters.clear(it)};scope.cancel();super.onDestroy()}
     override fun onSaveInstanceState(out:Bundle){
         out.putString("searchType",current.searchType.name);out.putInt("searchPage",current.searchPage)
         out.putBoolean("interfaceSetup",setupShowing)

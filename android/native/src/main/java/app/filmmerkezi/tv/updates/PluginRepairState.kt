@@ -38,6 +38,7 @@ internal object PluginRepairState {
         state.put("packages",JSONObject())
         for(field in listOf("pending","previous","installJob","needsBoot","bootPending","runtimeError","recovered"))state.remove(field)
         state.remove("quarantinedPackages")
+        state.remove(PluginAutoRepair.FIELD)
     }
 
     fun applyEnabled(state:JSONObject, set:JSONObject) {

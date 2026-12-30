@@ -16,10 +16,14 @@ internal data class ClassicAction(val key:String,val title:String,val enabled:Bo
 
 /** Custom native window; the underlying video surface and its player are never replaced. */
 internal class ClassicOverlay(private val activity:Activity,title:String,private val side:Boolean=false,
-    private val origin:View?=null,private val back:()->Unit={},private val header:View?=null,
+    private val origin:View?=InputModes.origin(activity),private val back:()->Unit={},private val header:View?=null,
     private val media:(KeyEvent)->Boolean={false}):AutoCloseable {
     var canDismiss:()->Boolean={true}
     private val dialog=object:Dialog(activity){
+        override fun dismiss(){
+            origin?.takeIf{it.isAttachedToWindow&&it.isShown&&it.isEnabled}?.requestFocus()
+            super.dismiss()
+        }
         override fun dispatchKeyEvent(event:KeyEvent):Boolean {
             if(event.keyCode==KeyEvent.KEYCODE_BACK){if(event.action==KeyEvent.ACTION_UP&&canDismiss()){back();close()};return true}
             if(handleDirectional(event))return true
@@ -75,6 +79,7 @@ internal class ClassicOverlay(private val activity:Activity,title:String,private
         list.adapter=adapter;root.addView(list,LinearLayout.LayoutParams(-1,0,1f));root.addView(footer,LinearLayout.LayoutParams(-1,-2))
         root.addView(ClassicUi.text(activity,activity.getString(R.string.ux_panel_hint),10f,ClassicUi.muted).apply{tag="classic-panel:hint"},LinearLayout.LayoutParams(-1,-2).apply{topMargin=u(10)})
         dialog.setContentView(root);dialog.setCanceledOnTouchOutside(false)
+        InputModes.install(activity,dialog.window)
         val ownerUi=activity.window.decorView.systemUiVisibility
         dialog.window?.apply{setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);setDimAmount(0.62f)
             // Attach with the owner's immersive state before handing input focus to the panel.

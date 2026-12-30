@@ -380,7 +380,7 @@ internal class DistributionPanel(private val activity:Activity,parentScope:Corou
                 "refresh"->launchWork{manager.refresh(id);repository(manager.repositories().single{it.getString("key")==id})}
                 "enabled"->if(idle())launchWork{manager.setRepositoryEnabled(id,!enabled);repository(manager.repositories().single{it.getString("key")==id})}
                 "address"->prompt(R.string.updates_change_address,R.string.updates_address_hint){url->launchWork{manager.changeAddress(id,url);repository(manager.repositories().single{it.getString("key")==id})}}
-                "remove"->if(idle())display(ClassicDialog.Builder(activity).setMessage(R.string.updates_remove_repository).setPositiveButton(android.R.string.ok){_,_->launchWork{manager.removeRepository(id);repositories()}}.setNegativeButton(R.string.tv_cancel,null))
+                "remove"->if(idle())display(ClassicDialog.Builder(activity).setTitle(R.string.updates_remove_repository).setMessage(R.string.updates_remove_repository_confirm).setPositiveButton(R.string.updates_remove){_,_->launchWork{manager.removeRepository(id);repositories()}}.setNegativeButton(R.string.tv_cancel,null))
             }
         }
     }

@@ -29,7 +29,8 @@ internal data class ApkDownload(
     fun withProgress(value:Long)=copy(bytes=value,highestPercent=maxOf(percent,percentAt(value)))
 }
 data class RepositoryProbe(val url:String,val raw:ByteArray,val signature:String,val index:UpdateProtocol.Index){val fingerprint get()=UpdateProtocol.fingerprint(index.publicKey)}
-class DistributionManager internal constructor(private val context:Context,val transport:UpdateTransport=UpdateTransport(context),verificationKey:String?=null) {
+class DistributionManager internal constructor(private val context:Context,val transport:UpdateTransport=UpdateTransport(context),verificationKey:String?=null,
+    internal val packageSpace:(File)->Long={it.usableSpace}) {
     val store=DistributionStore(context)
     val notices=UpdateNoticeStore(context)
     private val discovery=RepositoryDiscovery({url,limit->transport.bytes(url,limit,10000)})
@@ -40,6 +41,73 @@ class DistributionManager internal constructor(private val context:Context,val t
     @Volatile private var unrecordedInstall:List<PackageInstaller.Candidate>?=null
     @Volatile private var repairRedownload=false
     private val operation=Mutex()
+    @Volatile internal var autoRepairError:Throwable?=null;private set
+    internal val autoRepair by lazy { PluginAutoRepairCoordinator(this,context.applicationContext) }
+    internal fun autoRepairForeground(canChange:()->Boolean)=autoRepair.foreground(canChange)
+    internal suspend fun autoRepairPass(canChange:()->Boolean) {
+        operation.lock()
+        try {
+            suspend fun allowed()=withContext(Dispatchers.Main){canChange()&&!app.filmmerkezi.tv.PlaybackSession.hasActivePlayback()}&&
+                !installRun.value.busy&&!apkRun.value.running&&!state.value.busy&&
+                ModuleRuntime.inFlight==0&&PluginGenerationStore(store.directory).pinnedEntries().isEmpty()
+            if(store.failure!=null||!allowed())return
+            var snapshot=store.snapshot()
+            if(store.restartRequired||snapshot.has("pending"))return
+            val journal=snapshot.optJSONObject(PluginAutoRepair.FIELD)
+            val installer=PackageInstaller(this)
+            var ownedJob=journal!=null&&snapshot.has("installJob")&&journal.optBoolean("ownsJob")
+            if(snapshot.has("installJob")&&!ownedJob)return
+            val scan=autoRepair.scan()
+            if(!scan.needed&&!ownedJob)return
+            val latestToken=scan.token(snapshot)
+            if(ownedJob&&scan.needed&&journal!!.getString("token")!=latestToken) {
+                installer.cancelJob()
+                ownedJob=false
+            }
+            val token=if(ownedJob)journal!!.getString("token")else latestToken
+            if(!PluginAutoRepair.eligible(journal,token,System.currentTimeMillis()))return
+            var saved=if(journal?.optString("token")==token)JSONObject(journal.toString())else
+                JSONObject().put("token",token).put("attempts",0)
+            try {
+                if(!ownedJob) {
+                    val keys=(0 until scan.selection.length()).map{scan.selection.getJSONObject(it).getString("repo")}.distinct()
+                    for(key in keys)refresh(key)
+                    if(!allowed())return
+                    // A newly signed repository revision gives a failed repair a new candidate identity.
+                    snapshot=store.snapshot()
+                    saved.put("token",scan.token(snapshot)).put("phase","planning")
+                    store.commit{it.put(PluginAutoRepair.FIELD,saved)}
+                    val requests=installer.repairRequests(scan.selection)
+                    if(requests.isEmpty())return
+                    val plan=installer.planBatch(requests,"Eklentiler için ortak uyumlu sürüm bulunamadı",reinstall=true)
+                    if(!allowed())return
+                    installer.beginAutoRepairJob(plan,scan.selection,saved)
+                }
+                if(!allowed())return
+                installRun.value=PluginInstallRun(busy=true,repair=true,automatic=true)
+                try {
+                    installer.downloadJob { step -> installRun.update{it.copy(step=step)} }
+                    if(!withContext(Dispatchers.Main){canChange()&&!app.filmmerkezi.tv.PlaybackSession.hasActivePlayback()}||
+                        ModuleRuntime.inFlight!=0||store.snapshot().has("pending"))return
+                    val summary=installer.jobSummary()
+                    if(!summary.complete) {
+                        val problem=summary.items.firstOrNull{it.problem!=null}?.problem?:UpdateProblem.OTHER
+                        store.commit{it.put(PluginAutoRepair.FIELD,PluginAutoRepair.failed(it.getJSONObject(PluginAutoRepair.FIELD),problem,System.currentTimeMillis()))}
+                        return
+                    }
+                    installer.stageReady(true)
+                    restartPromptShown=true
+                } finally {installRun.value=PluginInstallRun()}
+            } catch(e:CancellationException){throw e}
+            catch(e:Exception) {
+                autoRepairError=e
+                recordIssue(e)
+                store.commit{current->current.put(PluginAutoRepair.FIELD,PluginAutoRepair.failed(
+                    current.optJSONObject(PluginAutoRepair.FIELD)?:saved,UpdateProblem.classify(e),System.currentTimeMillis()))}
+            }
+        } finally {operation.unlock()}
+    }
+
     private var foregroundJob:Job?=null
     private var apkJob:Job?=null
     private val apkRun=MutableStateFlow(ApkDownload())
@@ -132,6 +200,7 @@ class DistributionManager internal constructor(private val context:Context,val t
         if(snapshot.has("pending")||store.restartRequired)problems.add("Uygulanmayı bekleyen eklenti değişiklikleri var")
         if(snapshot.has("pluginRepair"))problems.add("Eklenti onarımı tamamlanmayı bekliyor")
         snapshot.optString("runtimeError").takeIf{it.isNotBlank()}?.let(problems::add)
+        PluginAutoRepair.failureMessage(snapshot)?.let(problems::add)
         problems.distinct()
     }
     val status:StateFlow<DistributionStatus> = state.asStateFlow()
@@ -315,9 +384,15 @@ class DistributionManager internal constructor(private val context:Context,val t
         val old=repositories().single{it.getString("key")==key};val next=probe(address)
         require(next.fingerprint==old.getString("fingerprint")&&next.index.id==old.getString("id")){"Adres aynı yayıncı ve depo kimliğine ait olmalı"};trust(next)
     }
-    suspend fun removeRepository(key:String){store.commit{s->
-        for(name in listOf("packages","pending","previous")){val set=s.optJSONObject(name)?:continue;require(set.keys().asSequence().none{set.getJSONObject(it).getString("repo")==key}){"Depo kurulu, hazır veya geri dönüş paketlerinde kullanılıyor. Önce bu paketleri kaldırın ve geri dönüş setini temizleyin."}}
-        s.getJSONObject("repositories").remove(key)
+    suspend fun removeRepository(key:String)=withContext(Dispatchers.IO){operation.withLock{
+        check(!app.filmmerkezi.tv.PlaybackSession.hasActivePlayback()){"Önce oynatıcıdan çıkın"}
+        check(!installRun.value.busy){"Eklenti işleminin tamamlanmasını bekleyin"}
+        PackageInstaller(this@DistributionManager).removeRepository(key)
+        unrecordedInstall=null
+        restartPromptShown=false
+        ModuleRuntime.stop()
+        runCatching{ModuleRuntime.refreshAvailability(store.snapshot())}.onFailure(::recordIssue)
+        state.update{it.copy(repositoryChecks=it.repositoryChecks-key,message="Depo ve ona bağlı eklentiler kaldırıldı")}
     }}
     suspend fun probe(value:String):RepositoryProbe {
         val url=discovery.repository(value)

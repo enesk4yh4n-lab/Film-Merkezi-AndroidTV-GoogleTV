@@ -54,11 +54,12 @@ class ClassicEpisodeGridFragment:VerticalGridSupportFragment(){
             for(i in 0 until row.childCount){row.getChildAt(i).setOnClickListener(null);row.getChildAt(i).tag=null}}
     })
     override fun onCreate(state:Bundle?){super.onCreate(state)
-        setGridPresenter(VerticalGridPresenter(FocusHighlight.ZOOM_FACTOR_NONE,false).apply{setNumberOfColumns(1);setShadowEnabled(false)})
+        setGridPresenter(AxisLockedGridPresenter().apply{setNumberOfColumns(1);setShadowEnabled(false)})
         adapter=cards;setOnItemViewSelectedListener(OnItemViewSelectedListener{_,item,_,_->selected=(0 until cards.size()).firstOrNull{cards[it]==item}?:0})
     }
     override fun onViewCreated(view:View,state:Bundle?){super.onViewCreated(view,state)
         view.findViewById<VerticalGridView>(androidx.leanback.R.id.browse_grid)?.apply{
+            configureCatalogScroll()
             setPadding(0,ClassicUi.u(context,4f),0,0);verticalSpacing=ClassicUi.u(context,5f);itemAnimator=null
             windowAlignment=BaseGridView.WINDOW_ALIGN_LOW_EDGE;windowAlignmentOffsetPercent=0f;itemAlignmentOffsetPercent=0f
         }
@@ -80,6 +81,7 @@ class ClassicEpisodeGridFragment:VerticalGridSupportFragment(){
         val grid=view?.findViewById<VerticalGridView>(androidx.leanback.R.id.browse_grid)?:return false
         if(!grid.hasFocus()||cards.size()==0)return false
         val focus=activity?.currentFocus?:return false
+        grid.alignRemoteScroll();selected=grid.focusedCatalogPosition()
         val more=focus.tag?.toString()?.endsWith(":options")==true
         if(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT){
             val row=grid.findViewHolderForAdapterPosition(selected)?.itemView as? ViewGroup

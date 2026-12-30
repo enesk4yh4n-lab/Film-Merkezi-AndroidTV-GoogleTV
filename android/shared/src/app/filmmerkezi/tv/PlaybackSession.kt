@@ -54,6 +54,8 @@ internal class PlaybackSession(
         // TLS close_notify can perform socket I/O, including ConnectionPool.evictAll().
         // Retired transports are never closed by the UI/Media3 application looper.
         private val transportCleanup = Executors.newSingleThreadExecutor { task -> Thread(task, "FilmMediaCleanup").apply { isDaemon = true } }
+        private val liveSessions=java.util.Collections.newSetFromMap(java.util.WeakHashMap<PlaybackSession,Boolean>())
+        internal fun hasActivePlayback()=synchronized(liveSessions){liveSessions.any{it.active}}
         private val sidecarTrackId=Regex("^(?:[0-9]+:)*(fm-sidecar:[0-9]+:[0-9]+)$")
     }
     interface Listener {
@@ -82,7 +84,8 @@ internal class PlaybackSession(
     private val handler = Handler(Looper.getMainLooper())
     private val guard = PlaybackGuard(startupTimeoutMs, stallTimeoutMs)
     private val mediaLoads = mutableMapOf<Long, android.net.Uri>()
-    private var sources = emptyList<JSONObject>()
+    @Volatile private var sources = emptyList<JSONObject>()
+    init{synchronized(liveSessions){liveSessions.add(this)}}
     private var originals=emptyList<JSONObject>()
     private var previousSource:String?=null
     private var currentSourceId:String?=null
@@ -874,5 +877,6 @@ internal class PlaybackSession(
     }
     override fun close() {
         stopPlayback(); destroyEngine()
+        synchronized(liveSessions){liveSessions.remove(this)}
     }
 }
