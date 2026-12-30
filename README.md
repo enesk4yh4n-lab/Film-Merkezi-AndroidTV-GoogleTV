@@ -2,7 +2,7 @@
 
 Film Merkezi Klasik, TV kumandası veya dokunmatik ekranla kullanılan Türkçe bir katalog ve oynatma uygulamasıdır. Ortak film ve dizi araması, Listem, izleme geçmişi, kaldığı yerden devam ve dizi takibi sunar.
 
-**[Güncel APK’yı indir](https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/latest)** · **[Ekran görüntülü kurulum kılavuzu](docs/kurulum-kilavuzu.md)**
+**[Güncel APK’yı indir](https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/latest)** · **[Ekran görüntülü kurulum kılavuzu](docs/kurulum-kilavuzu.md)** · **[Resimli IPTV ayarlar kılavuzu](docs/iptv-ayarlar-kilavuzu.md)**
 
 ## Uygulamadan ekran görüntüleri
 
@@ -85,7 +85,9 @@ Her site tek P eklentisi olarak dağıtılır. Güncel eklentiler için **Film M
 
 ## Canlı TV
 
-Film Merkezi 0.13.10 veya üzerini kurun. **Güncelleme Merkezi → Adresle depo ekle** bölümünden [imzalı IPTV depo adresini](https://raw.githubusercontent.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV-Eklentiler-IPTV/main/filmmerkezi-android-repository.json) ekleyin. `iptv001` paketini yükledikten sonra **Canlı TV** sekmesini açın.
+**CANLI → IPTV ayarları** bölümünden M3U/M3U8 listelerini bağlantıyla veya dosyadan ekleyebilir, GitHub’da liste arayabilir ve Xtream Codes hesabıyla giriş yapabilirsiniz.
+
+**[Liste ekleme, Xtream girişi ve kanal kullanımını 20 resimli adımla öğrenin →](docs/iptv-ayarlar-kilavuzu.md)**
 
 ## Film Merkezi’ne destek ol
 
