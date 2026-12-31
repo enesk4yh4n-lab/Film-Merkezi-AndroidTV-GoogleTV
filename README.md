@@ -23,27 +23,6 @@ Görsellere tıklayarak büyütebilirsiniz. Ekranlar 2.1.0 sürümünden alınm�
 
 Mevcut sürümün üzerine kurulabilir. Bazı yayın sunucularında HTTP 403 erişim sorunu sürebilir.
 
-## Sürüm güncellemeleri
-
-### [1.0.0](https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/tag/v1.0.0)
-
-- Katalog daha az bellek kullanıyor ve ilk görünür rafa öncelik veriyor.
-- Katalog, oynatıcı ve Güncelleme Merkezi'nde kumanda odağı düzeltildi.
-- Eklenti kurulumu ve yeniden başlatma ekranı iyileştirildi.
-- IPTV araması ve liste ekleme yenilendi. Uygulama içi dosya tarayıcısı ve daha büyük canlı yayın listeleri destekleniyor.
-- Destek QR kodunun başlığı “Beğendiyseniz Destek olun” olarak güncellendi.
-
-### [0.13.12](https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/tag/v0.13.12)
-
-- Film Merkezi'ne uygulamanın üst çubuğundan, Seçenekler ve Hakkında ekranlarından destek olabilirsiniz.
-- Uygulama ve oynatıcı çıkış pencerelerine destek QR kodu eklendi.
-
-### [0.13.11](https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/tag/v0.13.11)
-
-- CANLI ekranı yenilendi. Kategoriler, kanallar ve yayın önizlemesi aynı ekranda.
-- M3U/M3U8 listeleri dosyadan, adresten veya GitHub aramasından eklenebiliyor. Arama sonuçları liste açık kalırken genişliyor.
-- Xtream Codes ve yayın rehberi desteği eklendi. Büyük kanal listeleri kategori bazında önbelleğe alınıyor.
-
 ## TV’ye kurulum
 
 Film Merkezi Android TV ve Google TV’de çalışır. Android telefonlarda da mevcut Klasik yatay arayüz dokunmatik olarak kullanılabilir. Android 6.0 (API 23) ve üzeri gerekir.
