@@ -35,7 +35,7 @@ internal data class IptvList(
     val id: String, val name: String, val address: String, val document: String,
     val guideAddress: String, val offsetMinutes: Int, val enabled: Boolean = true,
     val updated: Long = 0, val playlist: String = "", val guideXml: String = "", val xtream: XtreamAccount? = null,
-    val xtreamCacheKey: String = "", val playlistCacheKey: String = ""
+    val xtreamCacheKey: String = "", val playlistCacheKey: String = "", val importKind: IptvMediaKind? = null
 ) {
     val publicOnly get() = xtream != null || UserIptvNetwork.address(address)?.host == "raw.githubusercontent.com"
     val indexed get() = xtreamCacheKey.isNotEmpty() || playlistCacheKey.isNotEmpty()
@@ -229,7 +229,7 @@ internal object UserIptvParser {
     private val nonMedia = Regex("""\.html?/?$""", RegexOption.IGNORE_CASE)
     private val vodFile = Regex("\\.(mp4|m4v|mkv|webm|avi|mov)$", RegexOption.IGNORE_CASE)
     private val temporaryQuery = setOf("t", "token", "sig", "signature", "auth", "expires", "exp", "session", "hdnea", "hdnts")
-    private fun streamLocation(url: HttpUrl): String {
+    internal fun streamLocation(url: HttpUrl): String {
         val stable = url.newBuilder().query(null)
         url.queryParameterNames.sorted().filterNot {
             it.lowercase(Locale.ROOT) in temporaryQuery
@@ -254,17 +254,42 @@ internal object UserIptvParser {
     data class Parsed(val guide: String, val channels: List<LiveChannel>, val normalized: String)
 
     fun playlist(text: String, listId: String, source: String, base: HttpUrl? = null,
-        xtreamServer: HttpUrl? = null, trustedNormalized:Boolean=false, check: () -> Unit = {}): Parsed {
+        xtreamServer: HttpUrl? = null, trustedNormalized:Boolean=false, forcedKind:IptvMediaKind?=null, check: () -> Unit = {}): Parsed {
         require(text.toByteArray().size <= if(trustedNormalized)normalizedLimit else playlistLimit)
-        val lines = text.removePrefix("\uFEFF").lineSequence().map(String::trim).iterator()
-        require(lines.hasNext())
-        val header = lines.next()
-        require(header == "#EXTM3U" || header.startsWith("#EXTM3U "))
-        val head = attributes(header)
-        val guide = UserIptvNetwork.address(head["x-tvg-url"] ?: head["url-tvg"] ?: head["tvg-url"].orEmpty(), base)
-        val normalized = StringBuilder("#EXTM3U").apply { if (guide != null) append(" x-tvg-url=\"$guide\""); append('\n') }
+        val normalized = StringBuilder()
         val channels = mutableListOf<LiveChannel>()
         val streamIdentity = mutableSetOf<Pair<String, String>>()
+        val guide = scan(text.lineSequence(), listId, source, base, xtreamServer, check,
+            forcedKind = forcedKind, header = { normalized.append(it) }) { row, location, entry ->
+            if (streamIdentity.add(row.id to location)) {
+                channels += row
+                require(channels.size <= channelLimit)
+                normalized.append(entry)
+            }
+        }
+        val normalizedBody = normalized.toString()
+        require(channels.isNotEmpty() && normalizedBody.toByteArray().size <= normalizedLimit)
+        val counts = channels.groupingBy { it.id }.eachCount()
+        val distinct = channels.map {
+            if (counts.getValue(it.id) == 1) it else {
+                val location = streamLocation(requireNotNull(it.url.toHttpUrlOrNull()))
+                it.copy(id = it.id + "-" + UpdateProtocol.sha(location.toByteArray()))
+            }
+        }
+        return Parsed(guide, distinct, normalizedBody)
+    }
+
+    /** Shared row semantics; the file importer sends rows straight to SQLite instead of a heap list. */
+    internal fun scan(input: Sequence<String>, listId: String, source: String, base: HttpUrl? = null,
+        xtreamServer: HttpUrl? = null, check: () -> Unit = {}, forcedKind:IptvMediaKind?=null, header: (String) -> Unit,
+        entry: (LiveChannel, String, String) -> Unit): String {
+        val lines = input.map(String::trim).iterator()
+        require(lines.hasNext())
+        val first = lines.next().removePrefix("\uFEFF")
+        require(first == "#EXTM3U" || first.startsWith("#EXTM3U "))
+        val head = attributes(first)
+        val guide = UserIptvNetwork.address(head["x-tvg-url"] ?: head["url-tvg"] ?: head["tvg-url"].orEmpty(), base)
+        header(buildString { append("#EXTM3U"); if (guide != null) append(" x-tvg-url=\"$guide\""); append('\n') })
         var pending: String? = null
         var unsupported = false
         val requestHeaders=linkedMapOf<String,String>()
@@ -304,35 +329,28 @@ internal object UserIptvParser {
                     val event = a["live-kind"].equals("event", true) || a["live-kind"].equals("match", true)
                     val duration = info.substringAfter(':').substringBefore(' ').substringBefore(',').toDoubleOrNull() ?: -1.0
                     val type = listOf("tvg-type", "media-type", "content-type", "stream-type", "type").firstNotNullOfOrNull { a[it] }.orEmpty()
-                    val kind = mediaKind(type, duration, url.encodedPath)
+                    val detectedKind = mediaKind(type, duration, url.encodedPath)
+                    val kind = forcedKind ?: detectedKind
                     val identity = listOf(listId, tvg, name.lowercase(Locale.ROOT), group.lowercase(Locale.ROOT))
                     val id = UpdateProtocol.sha(identity.joinToString("\u0000").toByteArray())
                     val location = streamLocation(url)
-                    if (!streamIdentity.add(id to location)) continue
-                    channels += LiveChannel(id, name, group, url.toString(), false, tvgId = tvg,
+                    val channel = LiveChannel(id, name, group, url.toString(), false, tvgId = tvg,
                         logo = logo, event = event && kind == IptvMediaKind.LIVE, listId = listId, source = source, mediaKind = kind,requestHeaders=requestHeaders.toMap())
                     fun String.field() = replace("\"", "").replace('\r', ' ').replace('\n', ' ')
+                    val normalized = StringBuilder()
                     normalized.append("#EXTINF:-1 tvg-id=\"${tvg.field()}\" group-title=\"${group.field()}\" tvg-logo=\"${logo.field()}\"")
                     if (event) normalized.append(" live-kind=\"event\"")
-                    normalized.append(" media-type=\"${kind.name.lowercase(Locale.ROOT)}\"")
+                    // Keep source evidence so switching back to Automatic can undo a user override.
+                    normalized.append(" media-type=\"${detectedKind.name.lowercase(Locale.ROOT)}\"")
                     normalized.append(",").append(name).append('\n')
                     requestHeaders.forEach{(key,value)->normalized.append("#EXTVLCOPT:")
                         .append(if(key=="User-Agent")"http-user-agent"else"http-referrer").append('=').append(value).append('\n')}
                     normalized.append(url).append('\n')
-                    require(channels.size <= channelLimit)
+                    entry(channel, location, normalized.toString())
                 }
             }
         }
-        val normalizedBody = normalized.toString()
-        require(channels.isNotEmpty() && normalizedBody.toByteArray().size <= normalizedLimit)
-        val counts = channels.groupingBy { it.id }.eachCount()
-        val distinct = channels.map {
-            if (counts.getValue(it.id) == 1) it else {
-                val location = streamLocation(requireNotNull(it.url.toHttpUrlOrNull()))
-                it.copy(id = it.id + "-" + UpdateProtocol.sha(location.toByteArray()))
-            }
-        }
-        return Parsed(guide?.toString().orEmpty(), distinct, normalizedBody)
+        return guide?.toString().orEmpty()
     }
 
     fun mediaMime(url: HttpUrl): String? = when (media.find(url.encodedPath)?.groupValues?.get(1)?.lowercase(Locale.ROOT)) {
@@ -448,6 +466,26 @@ internal class UserIptv(
     private val syncJobs = mutableMapOf<String, Job>()
     private val mutableXtreamSync = MutableStateFlow<Map<String, XtreamSyncProgress>>(emptyMap())
     val xtreamSyncProgress: StateFlow<Map<String, XtreamSyncProgress>> = mutableXtreamSync
+    private val mutableFileSync = MutableStateFlow<Map<String, IptvFileSync>>(emptyMap())
+    val fileSyncProgress: StateFlow<Map<String, IptvFileSync>> = mutableFileSync
+    private val fileImportJobs = mutableMapOf<String, Deferred<Unit>>()
+
+    fun beginFileImport(input: IptvList, totalBytes: Long? = null, open: () -> InputStream): Deferred<Unit> =
+        enqueueFileWork(input.id) { importFile(input, totalBytes = totalBytes, open = open) }
+    fun beginListSync(input: IptvList): Deferred<Unit> = enqueueFileWork(input.id) { save(input) }
+    private fun enqueueFileWork(id: String, work: suspend () -> Unit): Deferred<Unit> =
+        synchronized(fileImportJobs) {
+            check(fileImportJobs[id]?.isActive != true) { "IPTV import already running" }
+            val task = catalogueScope.async(start = CoroutineStart.LAZY) { work() }
+            fileImportJobs[id] = task
+            task.invokeOnCompletion { synchronized(fileImportJobs) { if (fileImportJobs[id] === task) fileImportJobs.remove(id) } }
+            task.start()
+            task
+        }
+    fun cancelFileImport(id: String) { synchronized(fileImportJobs) { fileImportJobs[id]?.cancel() } }
+    private fun publishSync(value: IptvFileSync) {
+        mutableFileSync.update { old -> (old.filterKeys { it != value.listId } + (value.listId to value)).entries.toList().takeLast(16).associate { it.toPair() } }
+    }
     private val catalogueChanges = MutableStateFlow(0L)
     val catalogueRevision: StateFlow<Long> = catalogueChanges
     private var initialized = false
@@ -685,6 +723,67 @@ internal class UserIptv(
     suspend fun importFile(input: IptvList, body: String) =
         saveList(input.copy(address = "", document = importedFile), body)
 
+    /** A reopenable provider stream avoids holding the file, normalized copy and rows together in RAM. */
+    suspend fun importFile(input: IptvList, progress: (Int) -> Unit = {}, totalBytes: Long? = null, open: () -> InputStream) = withContext(Dispatchers.IO) {
+        load()
+        val old = state.value.lists.firstOrNull { it.id == input.id }
+        val edited = input.copy(name = input.name.trim(), address = "", document = importedFile,
+            guideAddress = input.guideAddress.trim())
+        require(edited.xtream == null && edited.name.isNotEmpty() && edited.name.length <= 100 &&
+            edited.offsetMinutes in -840..840)
+        require(edited.guideAddress.isEmpty() || UserIptvNetwork.address(edited.guideAddress) != null)
+        importStream(old, edited, false, progress, totalBytes, open)
+    }
+
+    private suspend fun importStream(old: IptvList?, input: IptvList, trusted: Boolean,
+        progress: (Int) -> Unit = {}, totalBytes: Long? = null, open: () -> InputStream): Unit = withContext(Dispatchers.IO) {
+        check(access.withLock { running.add(input.id) }) { "IPTV operation in progress" }
+        val key = UUID.randomUUID().toString()
+        var status = IptvFileSync(input.id, input.name, totalBytes = totalBytes ?: old?.playlistCacheKey?.takeIf { trusted && it.isNotEmpty() }?.let { playlistCache.size(it) })
+        fun status(phase: IptvSyncPhase = status.phase, records: Int = status.records, bytes: Long = status.bytes) {
+            status = status.copy(phase = phase, records = records, bytes = bytes, updatedAt = System.currentTimeMillis())
+            publishSync(status)
+        }
+        try {
+            status()
+            val job = currentCoroutineContext()
+            val result = open().use { playlistCache.writeStreaming(key, input, it, trusted,
+                progress = { count -> status(records = count); progress(count) },
+                bytesRead = { bytes -> if (bytes - status.bytes >= 256 * 1024 || bytes == status.totalBytes) status(bytes = bytes) }) { job.ensureActive() } }
+            status(IptvSyncPhase.INDEXING, records = result.count)
+            val address = input.guideAddress.ifBlank { result.guide }
+            val previousGuide = old?.takeIf { it.guideAddress == input.guideAddress }?.guideXml.orEmpty()
+            val xml = if (address.isEmpty()) "" else try {
+                status(IptvSyncPhase.GUIDE)
+                val downloaded = fetch(requireNotNull(UserIptvNetwork.address(address)), UserIptvParser.guideLimit).first
+                UserIptvParser.guide(downloaded, playlistCache.guideIds(key), now()) { job.ensureActive() }
+                downloaded
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { previousGuide }
+            access.withLock {
+                status(IptvSyncPhase.SAVING)
+                val current = mutable.value
+                require(current.lists.firstOrNull { it.id == input.id } == old) { "IPTV list changed" }
+                require(old != null || current.lists.size < 16)
+                job.ensureActive()
+                val next = input.copy(playlist = "", playlistCacheKey = key, guideXml = xml, updated = now())
+                val lists = if (old == null) current.lists + next else current.lists.map { if (it.id == input.id) next else it }
+                persist(current.copy(lists = lists))
+                old?.playlistCacheKey?.takeIf { it.isNotEmpty() }?.let { runCatching { playlistCache.remove(it) } }
+                catalogueChanges.value++
+            }
+            status(IptvSyncPhase.COMPLETE)
+        } catch (e: Exception) {
+            runCatching { playlistCache.remove(key) }
+            status(if (e is CancellationException) IptvSyncPhase.CANCELLED else IptvSyncPhase.FAILED)
+            throw e
+        } finally { withContext(NonCancellable) { access.withLock { running.remove(input.id) } } }
+    }
+
+    suspend fun indexedPlaylistCount(list: IptvList): Int = withContext(Dispatchers.IO) {
+        playlistCache.count(list.playlistCacheKey)
+    }
+
     private suspend fun saveList(input: IptvList, importedBody: String?) = withContext(Dispatchers.IO) {
         load()
         val old = mutable.value.lists.firstOrNull { it.id == input.id }
@@ -694,8 +793,13 @@ internal class UserIptv(
         else if (edited.document.isEmpty()) require(UserIptvNetwork.address(edited.address) != null)
         if (edited.guideAddress.isNotEmpty()) require(UserIptvNetwork.address(edited.guideAddress) != null)
         val bodyChanged = importedBody != null || old == null || old.address != edited.address ||
-            old.document != edited.document || old.xtream != edited.xtream
+            old.document != edited.document || old.xtream != edited.xtream || old.importKind != edited.importKind
         val guideChanged = bodyChanged || old.guideAddress != edited.guideAddress
+        if (importedBody == null && edited.playlistCacheKey.isNotEmpty() && guideChanged &&
+            (edited.document == importedFile || old?.let { it.address == edited.address && it.document == edited.document && it.importKind != edited.importKind } == true)) {
+            importStream(old, edited, true) { playlistCache.open(edited.playlistCacheKey) }
+            return@withContext
+        }
         transact(old, edited, bodyChanged, guideChanged, importedBody)
     }
 
@@ -712,7 +816,9 @@ internal class UserIptv(
                 var success = true
                 for (list in lists) {
                     try {
-                        transact(list, list, true, true)
+                        if (list.document == importedFile && list.playlistCacheKey.isNotEmpty())
+                            importStream(list, list, true) { playlistCache.open(list.playlistCacheKey) }
+                        else transact(list, list, true, true)
                         access.withLock { retryNotBefore.remove(list.id) }
                     }
                     catch (e: CancellationException) { throw e }
@@ -728,6 +834,10 @@ internal class UserIptv(
     suspend fun refreshList(id: String) {
         load()
         val entry = state.value.lists.firstOrNull { it.id == id } ?: throw IOException("Missing IPTV list")
+        if (entry.document == importedFile && entry.playlistCacheKey.isNotEmpty()) {
+            importStream(entry, entry, true) { playlistCache.open(entry.playlistCacheKey) }
+            return
+        }
         if (entry.xtreamCacheKey.isNotEmpty()) {
             val origin = requireNotNull(XtreamIptv.server(entry.address))
             val login = XtreamIptv.login(origin, requireNotNull(entry.xtream))
@@ -746,7 +856,13 @@ internal class UserIptv(
                 if (!refreshPlaylist || old != input) throw IOException("IPTV operation in progress")
                 return@withContext
             }
+            var transfer = IptvFileSync(input.id, input.name)
+            fun transfer(phase: IptvSyncPhase, records: Int = transfer.records) {
+                transfer = transfer.copy(phase = phase, records = records, updatedAt = System.currentTimeMillis())
+                publishSync(transfer)
+            }
             try {
+                transfer(IptvSyncPhase.READING)
                 val job = currentCoroutineContext()
                 val xtreamServer = input.xtream?.let { requireNotNull(XtreamIptv.server(input.address)) }
                 suspend fun download(url: HttpUrl, limit: Int): Pair<String, HttpUrl> {
@@ -757,6 +873,7 @@ internal class UserIptv(
                     return UserIptvNetwork.uncompress(bytes, limit) to finalUrl
                 }
                 val (body, base) = if (importedBody != null) importedBody to null
+                else if (!refreshPlaylist && !refreshGuide && input.playlistCacheKey.isNotEmpty()) "" to null
                 else if (!refreshPlaylist || input.document == importedFile)
                     (if (input.playlistCacheKey.isNotEmpty()) playlistCache.read(input.playlistCacheKey) else input.playlist) to null
                 else if (xtreamServer != null) {
@@ -769,9 +886,11 @@ internal class UserIptv(
                     } ?: throw IOException("IPTV document unavailable")
                     bytes.toString(Charsets.UTF_8) to null
                 } else download(requireNotNull(UserIptvNetwork.address(input.address)), UserIptvParser.playlistLimit)
+                transfer(IptvSyncPhase.INDEXING)
                 val parsed = if (refreshPlaylist || refreshGuide)
                     UserIptvParser.playlist(body, input.id, input.name, base, xtreamServer,
-                        trustedNormalized=importedBody==null&&input.playlistCacheKey.isNotEmpty()&&(!refreshPlaylist||input.document==importedFile)) { job.ensureActive() } else null
+                        trustedNormalized=importedBody==null&&input.playlistCacheKey.isNotEmpty()&&(!refreshPlaylist||input.document==importedFile), forcedKind=input.importKind) { job.ensureActive() } else null
+                transfer(IptvSyncPhase.INDEXING, parsed?.channels?.size ?: 0)
                 val guideAddress = input.guideAddress.ifBlank {
                     if (xtreamServer != null) requireNotNull(input.xtream).endpoint(xtreamServer, "xmltv.php").toString()
                     else parsed?.guide.orEmpty()
@@ -779,6 +898,7 @@ internal class UserIptv(
                 val staleGuide = old?.takeIf { it.guideAddress == input.guideAddress && it.address == input.address &&
                     it.xtream == input.xtream }?.guideXml.orEmpty()
                 val xml = if (!refreshGuide) input.guideXml else if (guideAddress.isBlank()) "" else try {
+                    transfer(IptvSyncPhase.GUIDE)
                     val guideUrl = if (xtreamServer != null && input.guideAddress.isBlank())
                         UserIptvNetwork.xtreamAddress(guideAddress) else UserIptvNetwork.address(guideAddress)
                     val downloaded = download(requireNotNull(guideUrl), UserIptvParser.guideLimit).first
@@ -789,6 +909,7 @@ internal class UserIptv(
                 catch (_: Exception) { staleGuide }
                 job.ensureActive()
                 access.withLock {
+                    transfer(IptvSyncPhase.SAVING)
                     val current = mutable.value
                     require(current.lists.firstOrNull { it.id == input.id } == old) { "IPTV list changed" }
                     val normalized = parsed?.normalized ?: body
@@ -813,6 +934,10 @@ internal class UserIptv(
                     }
                     catalogueChanges.value++
                 }
+                transfer(IptvSyncPhase.COMPLETE)
+            } catch(e: Exception) {
+                transfer(if(e is CancellationException) IptvSyncPhase.CANCELLED else IptvSyncPhase.FAILED)
+                throw e
             } finally { withContext(NonCancellable) { access.withLock { running.remove(input.id) } } }
         }
 
@@ -919,7 +1044,8 @@ internal class UserIptv(
             o.getInt("offset"), o.getBoolean("enabled"), o.getLong("updated"), o.getString("playlist"), o.getString("xml"),
             o.optJSONObject("xtream")?.let { XtreamAccount(it.getString("username"), it.getString("password"),
                 it.optString("category"), it.optBoolean("transportStream"), it.optString("categoryId")) },
-            o.optString("xtreamCacheKey"), o.optString("playlistCacheKey"))
+            o.optString("xtreamCacheKey"), o.optString("playlistCacheKey"),
+            IptvMediaKind.entries.firstOrNull { it.name == o.optString("importKind") })
     }
     private fun encode(s: IptvList): JSONObject {
         val value = JSONObject().put("id", s.id).put("name", s.name).put("address", s.address)
@@ -927,6 +1053,7 @@ internal class UserIptv(
             .put("updated", s.updated).put("playlist", s.playlist).put("xml", s.guideXml)
             .put("xtreamCacheKey", s.xtreamCacheKey)
             .put("playlistCacheKey", s.playlistCacheKey)
+            .put("importKind", s.importKind?.name.orEmpty())
         val account = s.xtream ?: return value
         value.put("xtream", JSONObject().put("username", account.username).put("password", account.password)
             .put("category", account.category).put("transportStream", account.transportStream).put("categoryId", account.categoryId))

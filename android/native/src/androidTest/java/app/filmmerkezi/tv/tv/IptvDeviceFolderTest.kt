@@ -59,7 +59,8 @@ class IptvDeviceFolderTest {
                 click(name);click("Arsiv")
                 assertTrue(f.ins.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("excluded.txt").orEmpty().isEmpty())
                 click("$name.m3u");click(f.activity.getString(R.string.live_apply))
-                f.waitFor{store.state.value.lists.any{it.name==name&&it.playlist.contains("Folder QA")}}
+                f.waitFor{store.state.value.lists.any{it.name==name&&it.playlistCacheKey.isNotEmpty()}}
+                assertEquals(1,store.indexedPlaylistCount(store.state.value.lists.first{it.name==name}))
             }finally {
                 store.state.value.lists.firstOrNull{it.name==name}?.let{store.remove(it.id)}
                 f.close()

@@ -6,6 +6,8 @@ Ekran görüntüleri Film Merkezi v2.1.0 arayüzünden alınmıştır. Örnek he
 
 Kumanda ile yön tuşlarıyla ilerleyin, **OK** ile seçin, **Geri** ile önceki ekrana dönün. Sarı çerçeve o anda seçebileceğiniz düğmeyi gösterir.
 
+**2.1.1 ve sonrası:** Liste eklerken veya **Listelerim → listeniz → Düzenle** yolunda **Liste içeriği** seçeneğini kullanın. Film listesi için **IPTV Filmler**, bölüm listesi için **IPTV Diziler** seçin. **Tamam** ile senkronizasyon başlar; **Arka planda sürdür** ile başka ekranlara geçebilirsiniz. İlerleme, CANLI ekranındaki kaynak ve ayar düğmelerinin altında görünür.
+
 ## İçindekiler
 
 - [1. IPTV ayarlarına ulaşın](#baslangic)

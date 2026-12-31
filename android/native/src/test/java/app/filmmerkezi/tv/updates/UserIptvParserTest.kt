@@ -9,6 +9,15 @@ import java.io.IOException
 import java.util.concurrent.CancellationException
 
 class UserIptvParserTest {
+    @Test fun explicitListKindCanBeUndoneWithoutChangingIdentityOrLosingSourceEvidence() {
+        val body="#EXTM3U\n#EXTINF:-1,Unspecified\nhttps://example.org/v/123\n#EXTINF:-1 media-type=\"movie\",Film\nhttps://example.org/file.m3u8\n"
+        val original=UserIptvParser.playlist(body,"qa","QA")
+        val movies=UserIptvParser.playlist(body,"qa","QA",forcedKind=IptvMediaKind.VOD)
+        assertTrue(movies.channels.all{it.mediaKind==IptvMediaKind.VOD})
+        assertEquals(original.channels.map{it.id},movies.channels.map{it.id})
+        assertEquals(original.channels,UserIptvParser.playlist(movies.normalized,"qa","QA").channels)
+        assertTrue(UserIptvParser.playlist(movies.normalized,"qa","QA",forcedKind=IptvMediaKind.SERIES).channels.all{it.mediaKind==IptvMediaKind.SERIES})
+    }
     @Test fun publicHttpAndVlcHeadersSurviveNormalizationWithoutLeakingToNextRow() {
         val body="""
             #EXTM3U

@@ -23,7 +23,11 @@
     <string name="iptv_select_location_hint">Choose the folder or file containing your M3U or M3U8 channel playlist.</string>
     <string name="iptv_empty_folder">This folder has no M3U or M3U8 files.</string>
     <string name="iptv_replace_file">Replace file</string>
-    <string name="iptv_file_invalid">Could not read the file. Choose an M3U or M3U8 playlist up to 10 MiB and 30,000 entries.</string>
+    <string name="iptv_file_invalid">Could not read the file. Choose a valid M3U or M3U8 playlist.</string>
+    <string name="iptv_file_bytes_limit">Playlist too large. File imports support up to 64 MiB; the normalized cache limit is 128 MiB.</string>
+    <string name="iptv_file_records_limit">A file can contain up to 250,000 unique entries.</string>
+    <string name="iptv_file_line_limit">The file contains a line longer than 64 KiB.</string>
+    <string name="iptv_import_progress">Importing playlist… %1$d entries processed.</string>
     <string name="live_repository_package_count">%1$d IPTV packages</string>
     <string name="live_tv">Live TV</string>
     <string name="live_back">Back</string>
@@ -117,4 +121,19 @@
     <string name="live_player_title">%1$s · LIVE</string>
     <string name="live_track_number">Track %1$d</string>
     <string name="live_no_tracks">No selectable tracks.</string>
+    <string name="iptv_import_kind">Playlist content</string>
+    <string name="iptv_import_auto">Automatic</string>
+    <string name="iptv_import_kind_hint">If the list has no content type, choose Movies or Series. Your choice applies to all entries in this list.</string>
+    <string name="iptv_sync_background">Continue in background</string>
+    <string name="iptv_sync_named">%1$s · %2$s</string>
+    <string name="iptv_sync_reading">Reading playlist</string>
+    <string name="iptv_sync_indexing">Syncing catalogue</string>
+    <string name="iptv_sync_guide">Loading programme guide</string>
+    <string name="iptv_sync_saving">Saving</string>
+    <string name="iptv_sync_complete">Sync complete</string>
+    <string name="iptv_sync_failed">Sync failed · Retry from IPTV settings</string>
+    <string name="iptv_sync_cancelled">Sync cancelled</string>
+    <string name="iptv_sync_records">%1$d entries</string>
+    <string name="iptv_sync_categories">%1$d / %2$d categories</string>
+    <string name="iptv_source_web_page">The address returned a web page instead of video. A compatible resolver add-on is required for this source.</string>
 </resources>

@@ -95,8 +95,9 @@ class IptvSettingsDeviceTest {
             click(playlist.name)
             click(fixture.activity.getString(R.string.live_apply))
             withTimeout(8_000) {
-                while (store.state.value.lists.none { it.name == name && it.playlist.contains("Example") }) delay(100)
+                while (store.state.value.lists.none { it.name == name && it.playlistCacheKey.isNotEmpty() }) delay(100)
             }
+            org.junit.Assert.assertEquals(1,store.indexedPlaylistCount(store.state.value.lists.first{it.name==name}))
         } finally {
             store.state.value.lists.firstOrNull { it.name == name }?.let { store.remove(it.id) }
             playlist.delete()

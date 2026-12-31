@@ -28,6 +28,9 @@ import app.filmmerkezi.tv.updates.XtreamIptv
 import app.filmmerkezi.tv.updates.UserIptv
 import app.filmmerkezi.tv.updates.UserIptvNetwork
 import app.filmmerkezi.tv.updates.UserIptvParser
+import app.filmmerkezi.tv.updates.PlaylistImportLimit
+import app.filmmerkezi.tv.updates.IptvMediaKind
+import app.filmmerkezi.tv.updates.IptvSyncPhase
 import java.io.IOException
 import java.io.File
 import kotlinx.coroutines.*
@@ -52,7 +55,7 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
     private data class FileRequest(val directory: Boolean, val entry: IptvList?, val returnTo: () -> Unit)
     private enum class LocalFiles { APP, STORAGE }
     private data class Document(val id: String, val name: String, val directory: Boolean)
-    private data class ImportedFile(val name: String, val body: String)
+    private data class ImportedFile(val name: String, val uri: Uri, val bytes: Long? = null)
     private var active = true
 
     fun open() = work { store.load(); lists() }
@@ -135,14 +138,14 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
     private var countJob: Job? = null
 
     private fun loadCounts(rows: List<IptvList>, render: () -> Unit) {
-        val missing = rows.filter { it.playlist.isNotEmpty() && channelCounts[it.id]?.first != it.updated }
+        val missing = rows.filter { (it.playlist.isNotEmpty() || it.playlistCacheKey.isNotEmpty()) && channelCounts[it.id]?.first != it.updated }
         if (missing.isEmpty()) return
         countJob?.cancel()
         countJob = scope.launch {
             val counts = withContext(Dispatchers.Default) {
                 val job = currentCoroutineContext()
                 missing.associate { list -> list.id to (list.updated to
-                    list.playlist.lineSequence().count {
+                    if (list.playlistCacheKey.isNotEmpty()) store.indexedPlaylistCount(list) else list.playlist.lineSequence().count {
                         job.ensureActive()
                         it.startsWith("#EXTINF:")
                     }) }
@@ -497,11 +500,21 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
                 val name = displayName ?: activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME),
                     null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
                 require(name != null && supportedFile(name))
-                val bytes = activity.contentResolver.openInputStream(uri)?.use {
-                    UserIptvNetwork.read(it, UserIptvParser.playlistLimit) { job.ensureActive() }
+                // Do not read large lists into a String before showing the form. Parse on save, on the IO dispatcher.
+                activity.contentResolver.openInputStream(uri)?.use { stream ->
+                    val prefix = ByteArray(16)
+                    var n = 0
+                    while (n < prefix.size) {
+                        val read = stream.read(prefix, n, prefix.size - n)
+                        if (read < 0) break
+                        n += read
+                    }
+                    require(n > 0 && prefix.copyOf(n).toString(Charsets.UTF_8).removePrefix("\uFEFF").startsWith("#EXTM3U"))
                 } ?: throw IOException("IPTV document unavailable")
+                job.ensureActive()
                 val title = name.substringBeforeLast('.').take(100).ifBlank { name.take(100) }
-                ImportedFile(title, bytes.toString(Charsets.UTF_8))
+                val size = runCatching { activity.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length.takeIf { n -> n > 0 } } }.getOrNull()
+                ImportedFile(title, uri, size)
             }
         }
     }
@@ -639,6 +652,30 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
         val address = if (file == null && list.document.isEmpty()) field(R.string.iptv_address, list.address, url) else null
         val guide = field(R.string.iptv_guide, list.guideAddress, url)
         val offset = field(R.string.iptv_offset, list.offsetMinutes.toString(), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED)
+        var selectedKind = list.importKind
+        val kinds = listOf(null, IptvMediaKind.LIVE, IptvMediaKind.VOD, IptvMediaKind.SERIES)
+        fun kindLabel(kind: IptvMediaKind?) = s(when(kind) {
+            null -> R.string.iptv_import_auto
+            IptvMediaKind.LIVE -> R.string.iptv_kind_live
+            IptvMediaKind.VOD -> R.string.iptv_kind_movies
+            IptvMediaKind.SERIES -> R.string.iptv_kind_series
+        })
+        form.addView(ClassicUi.text(activity, s(R.string.iptv_import_kind)), 2)
+        val kindButton = ClassicUi.button(activity, kindLabel(selectedKind)) {}.apply { tag = "iptv:import-kind" }
+        kindButton.setOnClickListener {
+            val parent = dialog
+            val choose = menu().setTitle(R.string.iptv_import_kind)
+                .setItems(kinds.map(::kindLabel).toTypedArray()) { _, index ->
+                    selectedKind = kinds[index]; kindButton.text = kindLabel(selectedKind); dialog = parent
+                }.create()
+            choose.setOnCancelListener { dialog = parent }
+            dialog = choose
+            choose.show()
+        }
+        form.addView(kindButton, 3, LinearLayout.LayoutParams(-1, ClassicUi.u(activity, 40f)).apply {
+            topMargin=ClassicUi.u(activity, 3f);bottomMargin=ClassicUi.u(activity, 4f)
+        })
+        form.addView(ClassicUi.text(activity, s(R.string.iptv_import_kind_hint), 11f, ClassicUi.muted), 4)
         var submitted = false
         val window = menu().touchFriendly().setTitle(R.string.iptv_edit).setView(form)
             .setPositiveButton(R.string.live_apply) { _, _ ->
@@ -647,16 +684,30 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
                 if (minutes == null || minutes !in -840..840) {
                     message(R.string.live_list_error)
                     edit(list.copy(name = name.text.toString(), address = address?.text?.toString().orEmpty(),
-                        guideAddress = guide.text.toString()), returnTo, file, onSaved)
+                        guideAddress = guide.text.toString(), importKind = selectedKind), returnTo, file, onSaved)
                 } else progress(returnTo = onSaved, onCancel = returnTo, onError = { edit(list.copy(name = name.text.toString(),
-                    address = address?.text?.toString().orEmpty(), guideAddress = guide.text.toString(), offsetMinutes = minutes), returnTo, file, onSaved) },
+                    address = address?.text?.toString().orEmpty(), guideAddress = guide.text.toString(), offsetMinutes = minutes, importKind = selectedKind), returnTo, file, onSaved) },
+                    background = true, cancelWork = { store.cancelFileImport(list.id) },
                     failure = if (file == null) R.string.live_list_error else R.string.iptv_file_invalid) {
                     val draft = list.copy(name = name.text.toString(), address = address?.text?.toString().orEmpty(),
-                        guideAddress = guide.text.toString(), offsetMinutes = minutes)
-                    if (file == null) store.save(draft) else {
-                        store.importFile(draft, file.body)
+                        guideAddress = guide.text.toString(), offsetMinutes = minutes, importKind = selectedKind)
+                    val importing = dialog
+                    val observation = scope.launch {
+                        store.fileSyncProgress.collect { values -> values[list.id]?.let { value ->
+                            if (active && dialog === importing && importing?.isShowing == true)
+                                importing.updateItems(emptyList(), activity.getString(R.string.iptv_import_progress, value.records) +
+                                    (value.percent?.let { " · $it%" } ?: ""))
+                        } }
+                    }
+                    try {
+                    if (file == null) store.beginListSync(draft).await() else {
+                        val resolver = activity.applicationContext.contentResolver
+                        store.beginFileImport(draft, file.bytes) {
+                            resolver.openInputStream(file.uri) ?: throw IOException("IPTV document unavailable")
+                        }.await()
                         release(list.document)
                     }
+                    } finally { observation.cancel() }
                 }
             }.create()
         dialog = window
@@ -807,21 +858,28 @@ internal class IptvSettings(private val activity: Activity, private val scope: C
     }
 
     private fun progress(onError: (() -> Unit)? = null, failure: Int = R.string.live_list_error,
-        returnTo: () -> Unit = { lists() }, onCancel: () -> Unit = returnTo, block: suspend () -> Unit) {
+        returnTo: () -> Unit = { lists() }, onCancel: () -> Unit = returnTo,
+        background: Boolean = false, cancelWork: () -> Unit = {}, block: suspend () -> Unit) {
         val window = menu().touchFriendly().setTitle(R.string.iptv_lists).setMessage(R.string.live_loading)
-            .setNegativeButton(R.string.tv_cancel) { _, _ -> operation?.cancel(); onCancel() }.create()
+            .onInlineChoice { _, _ -> false }
+            .apply { if(background) setPositiveButton(R.string.iptv_sync_background) { _, _ -> operation?.cancel(); returnTo() } }
+            .setNegativeButton(R.string.tv_cancel) { _, _ -> cancelWork(); operation?.cancel(); onCancel() }.create()
         dialog = window
-        window.setOnCancelListener { operation?.cancel(); onCancel() }
+        window.setOnCancelListener { cancelWork(); operation?.cancel(); onCancel() }
         window.show()
         operation = scope.launch {
             try {
                 block()
                 if (active && dialog === window) { window.dismiss(); returnTo() }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) {
+            catch (e: Exception) {
                 if (active && dialog === window) {
                     window.dismiss()
-                    message(failure)
+                    message(if (e is PlaylistImportLimit) when (e.kind) {
+                        PlaylistImportLimit.Kind.BYTES -> R.string.iptv_file_bytes_limit
+                        PlaylistImportLimit.Kind.RECORDS -> R.string.iptv_file_records_limit
+                        PlaylistImportLimit.Kind.LINE -> R.string.iptv_file_line_limit
+                    } else failure)
                     (onError ?: returnTo)()
                 }
             }

@@ -25,6 +25,7 @@ import app.filmmerkezi.tv.R
 import app.filmmerkezi.tv.updates.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -100,6 +101,16 @@ internal class LiveTv(
     }, { handleBack() },{type,automatic->if(type==androidx.media3.common.C.TRACK_TYPE_TEXT)manualText=!automatic},{!manualText})
     private val infoTitle = ClassicUi.text(activity, s(R.string.live_tv), 19f, bold = true).apply{tag="live:info-title"}
     private val info = ClassicUi.text(activity, "", 12f, ClassicUi.muted)
+    private val syncTitle = ClassicUi.text(activity, "", 10f, ClassicUi.gold).apply { maxLines=1;ellipsize=TextUtils.TruncateAt.END }
+    private val syncDetails = ClassicUi.text(activity, "", 9f, ClassicUi.muted).apply { maxLines=1;ellipsize=TextUtils.TruncateAt.END }
+    private val syncBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+        max=100;isFocusable=false;progressTintList=android.content.res.ColorStateList.valueOf(ClassicUi.gold)
+    }
+    private val syncStrip = LinearLayout(activity).apply {
+        orientation=VERTICAL;tag="live:sync-strip";visibility=INVISIBLE
+        addView(syncTitle);addView(syncDetails);addView(syncBar,LayoutParams(-1,dp(3)))
+    }
+    private var syncHide: Job? = null
     private val guideProgress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 1000
         progressTintList = android.content.res.ColorStateList.valueOf(0xFF5395EE.toInt())
@@ -226,7 +237,7 @@ internal class LiveTv(
         addView(columns, LayoutParams(-1, 0, 1f))
         columns.addView(catalogue, if (narrow) LayoutParams(-1, 0, 1f) else LayoutParams(0, -1, 51f))
         columns.addView(right, if (narrow) LayoutParams(-1, -2).apply { topMargin = dp(7) }
-            else LayoutParams(0, -1, 49f).apply { marginStart = dp(9); topMargin = dp(27) })
+            else LayoutParams(0, -1, 49f).apply { marginStart = dp(9) })
         val sidebar = panel()
         val categoryTitle = ClassicUi.text(activity, s(R.string.live_categories), 14f, bold = true).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -290,6 +301,7 @@ internal class LiveTv(
         programmeCard.addView(infoTitle)
         programmeCard.addView(info)
         programmeCard.addView(guideProgress, LayoutParams(-1, dp(6)).apply { topMargin = dp(5) })
+        right.addView(syncStrip, LayoutParams(-1, dp(31)))
         right.addView(programmeCard, LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
         preview.background = ClassicUi.shape(activity, 0xFF050B13.toInt(), 7f, 0xFF39516A.toInt())
         preview.addView(previewHint, FrameLayout.LayoutParams(-1, -1))
@@ -309,6 +321,10 @@ internal class LiveTv(
         channelSources.isEnabled = false
         favourite.isEnabled = false
         hideChannel.isEnabled = false
+        jobs.launch {
+            repository.fileSyncProgress.combine(repository.xtreamSyncProgress) { files, xtream -> files to xtream }
+                .collect { (files, xtream) -> showSync(files, xtream) }
+        }
         jobs.launch {
             try {
                 repository.load()
@@ -340,7 +356,7 @@ internal class LiveTv(
                             val job = currentCoroutineContext()
                             state.lists.filter { it.enabled && !it.indexed }.forEach { input ->
                                 val origin = input.xtream?.let { XtreamIptv.server(input.address) }
-                                val rows = UserIptvParser.playlist(input.playlist, input.id, input.name, xtreamServer = origin) {
+                                val rows = UserIptvParser.playlist(input.playlist, input.id, input.name, xtreamServer = origin, forcedKind = input.importKind) {
                                     job.ensureActive()
                                 }.channels
                                 channels += if (input.publicOnly) rows.map {
@@ -368,6 +384,39 @@ internal class LiveTv(
     }
 
     val firstEntry: View get() = searchButton
+    private fun showSync(files:Map<String,IptvFileSync>, xtream:Map<String,XtreamSyncProgress>) {
+        syncHide?.cancel()
+        val file=files.values.lastOrNull { it.running } ?: files.values.lastOrNull()
+        val account=xtream.values.lastOrNull { it.running }
+        if(file?.running != true && account != null) {
+            val name=repository.state.value.lists.firstOrNull { it.id==account.listId }?.name.orEmpty()
+            syncTitle.text=activity.getString(R.string.iptv_sync_named,s(R.string.iptv_sync_indexing),name)
+            syncDetails.text=activity.getString(R.string.iptv_sync_categories,account.completedCategories,account.totalCategories)
+            syncBar.isIndeterminate=account.totalCategories<=0
+            if(account.totalCategories>0)syncBar.progress=account.completedCategories*100/account.totalCategories
+            syncStrip.visibility=VISIBLE
+            return
+        }
+        if(file==null || !file.running && file.phase!=IptvSyncPhase.FAILED && System.currentTimeMillis()-file.updatedAt>8000) {
+            syncStrip.visibility=INVISIBLE;return
+        }
+        val phase=s(when(file.phase) {
+            IptvSyncPhase.READING -> R.string.iptv_sync_reading
+            IptvSyncPhase.INDEXING -> R.string.iptv_sync_indexing
+            IptvSyncPhase.GUIDE -> R.string.iptv_sync_guide
+            IptvSyncPhase.SAVING -> R.string.iptv_sync_saving
+            IptvSyncPhase.COMPLETE -> R.string.iptv_sync_complete
+            IptvSyncPhase.FAILED -> R.string.iptv_sync_failed
+            IptvSyncPhase.CANCELLED -> R.string.iptv_sync_cancelled
+        })
+        syncTitle.text=activity.getString(R.string.iptv_sync_named,phase,file.name)
+        syncDetails.text=activity.getString(R.string.iptv_sync_records,file.records)+(file.percent?.let{" · $it%"}?:"")
+        syncBar.isIndeterminate=file.running&&file.percent==null
+        if(!syncBar.isIndeterminate)syncBar.progress=file.percent?:0
+        syncStrip.contentDescription="${syncTitle.text}; ${syncDetails.text}"
+        syncStrip.visibility=VISIBLE
+        if(!file.running&&file.phase!=IptvSyncPhase.FAILED)syncHide=jobs.launch { delay(8000);syncStrip.visibility=INVISIBLE }
+    }
     private suspend fun refreshIndexedGroups(){
         val kind=mediaKind
         val groups=repository.indexedGroups(kind)
@@ -970,7 +1019,9 @@ internal class LiveTv(
                 catch(e:Exception){
                     if(generation==sourceGeneration) {
                         val code=(e as? app.filmmerkezi.tv.core.DataFailure)?.httpCode
-                        advanceSource(attempt,if(code!=null)activity.getString(R.string.iptv_source_http,code)else s(R.string.iptv_source_prepare_failed))
+                        advanceSource(attempt,if(code!=null)activity.getString(R.string.iptv_source_http,code)
+                            else if((e as? app.filmmerkezi.tv.core.DataFailure)?.kind==app.filmmerkezi.tv.core.FailureKind.UNSUPPORTED)
+                                s(R.string.iptv_source_web_page) else s(R.string.iptv_source_prepare_failed))
                     }
                 }
             }

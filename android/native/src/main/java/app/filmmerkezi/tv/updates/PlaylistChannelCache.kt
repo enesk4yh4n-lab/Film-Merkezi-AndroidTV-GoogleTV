@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.util.AtomicFile
 import app.filmmerkezi.tv.core.TextKey
 import java.io.File
+import java.io.InputStream
 
 /** Immutable generations: publish the generation in user-iptv.json only after both writes succeed. */
 internal class PlaylistChannelCache(context: Context, directory: File, name: String) : SQLiteOpenHelper(
@@ -31,6 +32,85 @@ internal class PlaylistChannelCache(context: Context, directory: File, name: Str
     fun read(key: String): String = body(key).openRead().use {
         UserIptvNetwork.read(it, UserIptvParser.normalizedLimit).toString(Charsets.UTF_8)
     }
+    fun open(key: String): InputStream = body(key).openRead()
+    fun size(key: String): Long = body(key).baseFile.length()
+
+    data class Imported(val guide: String, val count: Int)
+
+    /** The temporary identity table and new generation share one transaction: cancel/failure rolls both back. */
+    fun writeStreaming(key: String, list: IptvList, source: InputStream, trusted: Boolean = false,
+        progress: (Int) -> Unit = {}, bytesRead: (Long) -> Unit = {}, check: () -> Unit): Imported {
+        val target = body(key)
+        val raw = target.startWrite()
+        val output = raw.buffered(32 * 1024)
+        var bytes = 0L
+        var count = 0
+        fun append(text: String) {
+            val data = text.toByteArray(Charsets.UTF_8)
+            bytes += data.size
+            if (bytes > PlaylistStream.cacheLimit) throw PlaylistImportLimit(PlaylistImportLimit.Kind.BYTES)
+            output.write(data)
+        }
+        var finished = false
+        try {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                // This ordinary table lives only inside this transaction. SQLite can keep its pages on disk.
+                db.execSQL("""CREATE TABLE playlist_import_identity(position INTEGER PRIMARY KEY,
+                    stable TEXT NOT NULL, location TEXT NOT NULL, UNIQUE(stable,location))""")
+                var guide = ""
+                db.compileStatement("INSERT OR IGNORE INTO playlist_import_identity(position,stable,location) VALUES(?,?,?)").use { seen ->
+                    db.compileStatement("INSERT INTO entry(owner,position,stable,name,searchable,category,guide,logo,url,event,channel_key,kind,request_headers) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").use { statement ->
+                        guide = UserIptvParser.scan(PlaylistStream.lines(source,
+                            if (trusted) PlaylistStream.cacheLimit else PlaylistStream.fileLimit, bytesRead = bytesRead, check = check),
+                            list.id, list.name, check = check, forcedKind = list.importKind, header = ::append) { row, location, normalized ->
+                            val hash = UpdateProtocol.sha(location.toByteArray(Charsets.UTF_8))
+                            seen.bindLong(1, count.toLong()); seen.bindString(2, row.id); seen.bindString(3, hash)
+                            if (seen.executeInsert() != -1L) {
+                                if (count >= PlaylistStream.recordLimit) throw PlaylistImportLimit(PlaylistImportLimit.Kind.RECORDS)
+                                listOf(key, count.toString(), row.id, row.name, TextKey.fold(row.name), row.group,
+                                    row.tvgId, row.logo, row.url, if (row.event) "1" else "0",
+                                    LiveChannels.channelNameKey(row.name), row.mediaKind.name,
+                                    org.json.JSONObject(row.requestHeaders).toString()).forEachIndexed { index, value ->
+                                    statement.bindString(index + 1, value)
+                                }
+                                statement.executeInsert()
+                                append(normalized)
+                                count++
+                                if (count % 1000 == 0) progress(count)
+                            }
+                        }
+                    }
+                }
+                require(count > 0) { "Empty playlist" }
+                check()
+                progress(count)
+                // Preserve the existing stable-ID rule for same-title streams, including token renewal.
+                db.execSQL("""UPDATE entry SET stable=stable || '-' ||
+                    (SELECT location FROM playlist_import_identity WHERE position=entry.position)
+                    WHERE owner=? AND stable IN (SELECT stable FROM playlist_import_identity
+                    GROUP BY stable HAVING COUNT(*)>1)""", arrayOf(key))
+                db.execSQL("DROP TABLE playlist_import_identity")
+                check()
+                output.flush()
+                target.finishWrite(raw)
+                finished = true
+                db.setTransactionSuccessful()
+                return Imported(guide, count)
+            } finally { db.endTransaction() }
+        } catch (e: Exception) {
+            if (!finished) target.failWrite(raw)
+            runCatching { remove(key) }
+            throw e
+        }
+    }
+
+    fun guideIds(key: String): Set<String> = readableDatabase.rawQuery(
+        "SELECT DISTINCT guide FROM entry WHERE owner=? AND guide!=''", arrayOf(key)
+    ).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+    fun count(key: String): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM entry WHERE owner=?",
+        arrayOf(key)).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
     fun write(key: String, parsed: UserIptvParser.Parsed, check: () -> Unit) {
         val target = body(key)
         val output = target.startWrite()

@@ -14,15 +14,14 @@ Film Merkezi Klasik, TV kumandası veya dokunmatik ekranla kullanılan Türkçe 
 
 Görsellere tıklayarak büyütebilirsiniz. Ekranlar 2.1.0 sürümünden alınmıştır; katalog içeriği yüklü eklentilere göre değişir.
 
-## Son sürüm: 2.1.0
+## Son sürüm: 2.1.1
 
-- Android telefonlarda mevcut Klasik arayüze dokunmatik kullanım desteği eklendi.
-- Kumanda, Dokunmatik ve Otomatik kullanım biçimleri ayarlara ve kurulum sihirbazına eklendi.
-- Kataloglarda kaydırma konumu ve ana sayfa raflarında kumandayla gezinme düzeltildi.
-- Uyumlu olmayan veya eksik eklentiler için kayıtları koruyan otomatik onarım eklendi.
-- Depolar, kendilerine ait eski eklentilerle birlikte kaldırılabiliyor.
+- IPTV listelerinde Canlı, Film ve Dizi türü seçilebiliyor; içerikler ilgili bölümlerde gösteriliyor.
+- Dosyadan liste yükleme 64 MiB ve 250 bin kaydı destekliyor; büyük listeler parçalı işleniyor.
+- Liste senkronizasyonu arka planda sürdürülebiliyor; CANLI ekranında ilerleme ve kayıt sayısı gösteriliyor.
+- Liste türü değişikliklerinde kayıtlı indeks yeniden düzenleniyor; iptal ve hata durumunda önceki liste korunuyor.
 
-Mevcut uygulamanın üzerine kurabilirsiniz; Listem, izleme geçmişi ve devam kayıtları korunur.
+Mevcut sürümün üzerine kurulabilir. Bazı yayın sunucularında HTTP 403 erişim sorunu sürebilir.
 
 ## Sürüm güncellemeleri
 
