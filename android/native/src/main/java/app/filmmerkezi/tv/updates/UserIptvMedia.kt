@@ -1,32 +1,58 @@
 package app.filmmerkezi.tv.updates
 
 import app.filmmerkezi.tv.core.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import okhttp3.Request
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.*
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
-/** A script endpoint may serve HLS without a playlist file extension. */
+/** User initiated, bounded container inspection. No catalogue-wide network scan. */
 internal object UserIptvMedia {
-    suspend fun probe(channel:LiveChannel):ResolvedSource?=withContext(Dispatchers.IO) {
-        val url=UserIptvNetwork.userMediaAddress(channel.url)?:return@withContext null
-        if(UserIptvParser.mediaMime(url)!=null||Regex("\\.(mp4|webm|mkv|ts|mp3|aac)$",RegexOption.IGNORE_CASE).containsMatchIn(url.encodedPath))return@withContext null
-        val request=Request.Builder().url(url).header("Range","bytes=0-1023").apply{channel.requestHeaders.forEach{(key,value)->header(key,value)}}.build()
-        UserIptvNetwork.userMediaClient(url).newBuilder().callTimeout(8,TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
-            if(!response.isSuccessful)throw DataFailure(FailureKind.HTTP,"IPTV media HTTP",httpCode=response.code)
-            val bytes=ByteArray(1024)
-            val count=response.body?.byteStream()?.read(bytes)?:-1
-            val prefix=if(count>0)String(bytes,0,count,Charsets.UTF_8).removePrefix("\uFEFF").trimStart()else ""
-            val type=when {
-                prefix.startsWith("#EXTM3U")->StreamType.HLS
-                prefix.startsWith("<?xml")&&prefix.contains("<MPD")||prefix.startsWith("<MPD")->StreamType.DASH
-                response.header("Content-Type").orEmpty().substringBefore(';').trim().equals("video/mp4",true) ||
-                    count>=8&&String(bytes,4,4,Charsets.US_ASCII)=="ftyp" -> StreamType.MP4
-                prefix.startsWith("<!doctype html",true)||prefix.startsWith("<html",true) ->
-                    throw DataFailure(FailureKind.UNSUPPORTED,"IPTV link returned a web page; a compatible resolver is required","iptv")
-                else->return@withContext null
-            }
-            ResolvedSource(channel.id,channel.name,response.request.url.toString(),type,headers=channel.requestHeaders)
+    data class Inspection(val url:String,val format:IptvMediaFormat)
+    private data class Cached(val at:Long,val value:Inspection?)
+    private val cache=object:LinkedHashMap<String,Cached>(32,0.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Cached>?)=size>32
+    }
+    suspend fun inspect(channel:LiveChannel,network:OkHttpClient?=null):Inspection? {
+        val url=UserIptvNetwork.userMediaAddress(channel.url)?:return null
+        if(UserIptvParser.mediaMime(url)!=null||Regex("\\.(mp4|webm|mkv|ts|mp3|aac)$",RegexOption.IGNORE_CASE).containsMatchIn(url.encodedPath))return null
+        val headers=IptvRequestHeaders.build(channel)
+        val key=UpdateProtocol.sha((url.toString()+headers.toSortedMap().toString()).toByteArray())
+        if(network==null)synchronized(cache){cache[key]?.takeIf{System.nanoTime()-it.at<30_000_000_000L}?.let{return it.value}}
+        val request=Request.Builder().url(url).apply{headers.forEach{(k,v)->header(k,v)}}
+            .header("Range","bytes=0-${IptvMediaSignature.PREFIX_BYTES-1}").build()
+        val http=(network?:UserIptvNetwork.userMediaClient(url)).newBuilder().callTimeout(8,TimeUnit.SECONDS).build()
+        val value=suspendCancellableCoroutine<Inspection?> { result ->
+            val call=http.newCall(request)
+            result.invokeOnCancellation{call.cancel()}
+            call.enqueue(object:Callback {
+                override fun onFailure(call:Call,e:IOException){if(result.isActive)result.resumeWithException(e)}
+                override fun onResponse(call:Call,response:Response){
+                    try {
+                        val found=response.use {
+                            if(!it.isSuccessful)throw DataFailure(FailureKind.HTTP,"IPTV media HTTP",httpCode=it.code)
+                            val input=it.body.byteStream()
+                            val bytes=ByteArray(IptvMediaSignature.PREFIX_BYTES)
+                            var count=0
+                            while(count<bytes.size&&result.isActive){val n=input.read(bytes,count,bytes.size-count);if(n<0)break;count+=n}
+                            val format=IptvMediaSignature.detect(bytes.copyOf(count))
+                            if(format==IptvMediaFormat.HTML)throw DataFailure(FailureKind.UNSUPPORTED,"IPTV link returned a web page; a compatible resolver is required","iptv")
+                            if(format==IptvMediaFormat.UNKNOWN)null else Inspection(it.request.url.toString(),format)
+                        }
+                        if(result.isActive)result.resume(found)
+                    }catch(e:Exception){if(result.isActive)result.resumeWithException(e)}
+                }
+            })
         }
+        if(network==null)synchronized(cache){cache[key]=Cached(System.nanoTime(),value)}
+        return value
+    }
+    suspend fun probe(channel:LiveChannel):ResolvedSource? {
+        val found=inspect(channel)?:return null
+        val type=when(found.format){IptvMediaFormat.HLS->StreamType.HLS;IptvMediaFormat.DASH->StreamType.DASH
+            IptvMediaFormat.MP4->StreamType.MP4;IptvMediaFormat.WEBM->StreamType.WEBM;else->return null}
+        return ResolvedSource(channel.id,channel.name,found.url,type,headers=IptvRequestHeaders.build(channel))
     }
 }

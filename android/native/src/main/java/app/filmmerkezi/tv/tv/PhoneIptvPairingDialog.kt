@@ -101,14 +101,34 @@ internal class PhoneIptvPairingDialog(
     private fun offer(next:PhoneIptvPairing,value:PhoneIptvPairing.Offer) {
         body.removeAllViews();text(activity.getString(R.string.iptv_phone_offer),19f)
         text(value.name,16f).apply{tag="phone:offer"}
+        var selectedKind:app.filmmerkezi.tv.updates.IptvMediaKind?=null
+        val kinds=listOf(null,app.filmmerkezi.tv.updates.IptvMediaKind.LIVE,app.filmmerkezi.tv.updates.IptvMediaKind.VOD,app.filmmerkezi.tv.updates.IptvMediaKind.SERIES)
+        val labels=listOf(R.string.iptv_import_auto,R.string.iptv_kind_live,R.string.iptv_kind_movies,R.string.iptv_kind_series).map(activity::getString)
+        val type=ClassicUi.button(activity,labels[0]){}.apply{tag="phone:kind"}
+        type.setOnClickListener {
+            ClassicDialog.Builder(activity).setTitle(R.string.iptv_import_kind).setItems(labels.toTypedArray()){_,index->
+                selectedKind=kinds[index];type.text=labels[index]
+            }.show()
+        }
+        body.addView(type,LinearLayout.LayoutParams(-1,ClassicUi.u(activity,36f)))
         if(value.kind=="file")text("M3U · %.2f MiB".format(value.size/1048576.0))
         action(R.string.iptv_phone_accept,"phone:accept") {
             body.removeAllViews();text(activity.getString(R.string.iptv_phone_busy))
+            val transfer=text("0%")
+            val bar=android.widget.ProgressBar(activity,null,android.R.attr.progressBarStyleHorizontal).apply{max=100}
+            body.addView(bar,LinearLayout.LayoutParams(-1,ClassicUi.u(activity,12f)))
             work=scope.launch {
                 try {
-                    when(val payload=next.payload(value)) {
-                        is PhoneIptvPairing.Payload.File->store.importFile(store.newList(payload.name),payload.text)
-                        is PhoneIptvPairing.Payload.Url->store.save(store.newList(payload.name).copy(address=payload.address))
+                    when(val payload=next.payloadToFile(value,activity.cacheDir){received,total->
+                        scope.launch { if(current(next)){val percent=(received*100/total).toInt();bar.progress=percent;transfer.text="$percent% · ${received/1024} / ${total/1024} KiB"} }
+                    }) {
+                        is PhoneIptvPairing.Payload.File->store.importFile(store.newList(payload.name).copy(importKind=selectedKind),payload.text)
+                        is PhoneIptvPairing.Payload.DiskFile->try {
+                            transfer.text=activity.getString(R.string.iptv_phone_busy)
+                            bar.isIndeterminate=true
+                            store.importFile(store.newList(payload.name).copy(importKind=selectedKind),totalBytes=payload.file.length()){payload.file.inputStream()}
+                        } finally {payload.file.delete()}
+                        is PhoneIptvPairing.Payload.Url->store.save(store.newList(payload.name).copy(importKind=selectedKind).copy(address=payload.address))
                     }
                     try{next.complete()}catch(e:CancellationException){throw e}catch(_:Exception){next.close()}
                     if(current(next)) {

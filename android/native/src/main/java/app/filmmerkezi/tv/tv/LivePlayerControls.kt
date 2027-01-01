@@ -23,7 +23,8 @@ internal class LivePlayerControls(
     private val reload: () -> Unit,
     private val back: () -> Unit,
     private val trackChoice: (Int,Boolean) -> Unit = {_,_->},
-    private val automaticText:()->Boolean = {true}
+    private val automaticText:()->Boolean = {true},
+    private val openSources: (View) -> Unit
 ) {
     private var full = false
     private var panel: ClassicOverlay? = null
@@ -31,6 +32,7 @@ internal class LivePlayerControls(
     private val title = view.findViewById<TextView>(R.id.fm_player_title)
     private val timeline = view.findViewById<DefaultTimeBar>(MediaUi.id.exo_progress)
     private val toggle = node(MediaUi.id.exo_play_pause)
+    private val sources = node(R.id.fm_player_sources)
     private val rewind = node(R.id.fm_player_rewind)
     private val forward = node(R.id.fm_player_forward)
     private val position = node(MediaUi.id.exo_position)
@@ -38,8 +40,10 @@ internal class LivePlayerControls(
     private val separator = (position.parent as ViewGroup).getChildAt((position.parent as ViewGroup).indexOfChild(position) + 1)
 
     init {
-        listOf(R.id.fm_player_previous, R.id.fm_player_next, R.id.fm_player_sources)
+        listOf(R.id.fm_player_previous, R.id.fm_player_next)
             .forEach { node(it).visibility = View.GONE }
+        sources.visibility = View.GONE
+        sources.setOnClickListener { openSources(it) }
         node(R.id.fm_player_settings).let {
             (it as ImageButton).setImageResource(android.R.drawable.ic_popup_sync)
             it.contentDescription = activity.getString(R.string.live_reload_stream)
@@ -68,8 +72,9 @@ internal class LivePlayerControls(
         player.seekTo((player.currentPosition + direction * step).coerceIn(0, player.duration))
     }
 
-    fun show(fullscreen: Boolean, channel: String, live:Boolean=true) {
+    fun show(fullscreen: Boolean, channel: String, live:Boolean=true, sourceCount:Int=0) {
         full = fullscreen
+        sources.visibility = if (full && sourceCount > 1) View.VISIBLE else View.GONE
         if (!full) {
             panel?.close()
             panel = null
@@ -80,7 +85,7 @@ internal class LivePlayerControls(
             return
         }
         title.text = if(live)activity.getString(R.string.live_player_title, channel)else channel
-        listOf(R.id.fm_player_previous, R.id.fm_player_next, R.id.fm_player_sources)
+        listOf(R.id.fm_player_previous, R.id.fm_player_next)
             .forEach { node(it).visibility = View.GONE }
         view.isFocusable = true
         view.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS

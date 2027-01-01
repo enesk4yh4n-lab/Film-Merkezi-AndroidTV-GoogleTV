@@ -12,7 +12,8 @@ internal data class LiveChannel(
     val sitePackage:Boolean=false,val playlistPage:String="",
     val guidePage:String="",val guideFormat:String="",val liveSiteId:String="",val publicOnly:Boolean=false,
     val xtreamOrigin:String="",val variants:List<LiveChannel> = emptyList(), val mediaKind:IptvMediaKind=IptvMediaKind.LIVE,
-    val xtreamSeriesId:String="",val requestHeaders:Map<String,String> = emptyMap()
+    val xtreamSeriesId:String="",val requestHeaders:Map<String,String> = emptyMap(),
+    val movieKey:String="",val movieGroup:Boolean=false,val sourceCount:Int=1
 )
 
 internal object LiveChannels {
@@ -38,14 +39,18 @@ internal object LiveChannels {
         .replace('İ', 'i').lowercase(java.util.Locale.ROOT).replace("\u0307", "").replace('ı', 'i')
 
     fun groupChannels(channels:List<LiveChannel>):List<LiveChannel> {
-        val groups=linkedMapOf<String,MutableList<LiveChannel>>()
-        val ordered=mutableListOf<Pair<String?,LiveChannel>>()
+        val groups=linkedMapOf<Pair<Boolean,String>,MutableList<LiveChannel>>()
+        val ordered=mutableListOf<Pair<Pair<Boolean,String>?,LiveChannel>>()
         channels.forEach { channel ->
-            if(channel.event || channel.mediaKind != IptvMediaKind.LIVE) {
+            val movie=IptvMovieIdentity.key(channel)
+            if(movie.isNotEmpty()) {
+                val key=true to movie
+                if(key !in groups){groups[key]=mutableListOf(channel);ordered+=key to channel}else groups.getValue(key).add(channel)
+            } else if(channel.event || channel.mediaKind != IptvMediaKind.LIVE) {
                 ordered+=null to channel
             } else {
-                val key=channelNameKey(channel.name)
-                if(key.isBlank()) ordered+=null to channel
+                val key=false to channelNameKey(channel.name)
+                if(key.second.isBlank()) ordered+=null to channel
                 else {
                     if(key !in groups) {
                         groups[key]=mutableListOf(channel)
@@ -56,9 +61,17 @@ internal object LiveChannels {
         }
         return ordered.map { (key,original) ->
             if(key==null) original else {
+                if(key.first) {
+                    val originals=groups.getValue(key).distinctBy(::sourceKey)
+                    val members=originals.flatMap(::channelMembers).distinctBy(::sourceKey)
+                    val movieKey=key.second
+                    return@map originals.first().copy(id=IptvMovieIdentity.display(movieKey),
+                        name=IptvMovieIdentity.movie(originals.first().name)?.display?:originals.first().name,
+                        movieKey=movieKey,movieGroup=true,sourceCount=originals.sumOf{if(it.movieGroup)it.sourceCount else 1},variants=members)
+                }
                 val distinct=groups.getValue(key).distinctBy(::sourceKey)
                 val primary=distinct.first()
-                val id=UpdateProtocol.sha(("live:"+key).toByteArray())
+                val id=UpdateProtocol.sha(("live:"+key.second).toByteArray())
                 primary.copy(id=id,name=cleanChannelName(primary.name),variants=distinct)
             }
         }
@@ -70,7 +83,8 @@ internal object LiveChannels {
     fun channelMembers(channel: LiveChannel) = channel.variants.ifEmpty { listOf(channel) }
 
     fun channelKey(channel: LiveChannel) =
-        if (channel.event) "event:${sourceKey(channel)}" else if(channel.mediaKind != IptvMediaKind.LIVE) "${channel.mediaKind}:${sourceKey(channel)}" else channelNameKey(channel.name)
+        if(channel.movieKey.isNotEmpty()&&channel.mediaKind==IptvMediaKind.VOD) IptvMovieIdentity.display(channel.movieKey)
+        else if (channel.event) "event:${sourceKey(channel)}" else if(channel.mediaKind != IptvMediaKind.LIVE) "${channel.mediaKind}:${sourceKey(channel)}" else channelNameKey(channel.name)
 
     fun sameSource(channel: LiveChannel, other: LiveChannel?) =
         other != null && sourceKey(channel) == sourceKey(other)

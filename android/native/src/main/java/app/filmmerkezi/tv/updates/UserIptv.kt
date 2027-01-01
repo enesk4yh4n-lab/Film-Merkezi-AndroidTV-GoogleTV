@@ -451,6 +451,7 @@ internal class UserIptv(
     storage: File = File(context.filesDir, "user-iptv.json"),
     private val fetch: suspend (HttpUrl, Int) -> Pair<String, HttpUrl> = UserIptvNetwork::fetch,
     private val now: () -> Long = System::currentTimeMillis,
+    private val streamNetworkLists:Boolean=false,
     private val readXtreamCategory: suspend (HttpUrl, XtreamAccount, String) -> List<XtreamChannelCache.Entry> =
         XtreamIptv::readCategory
 ) {
@@ -600,17 +601,37 @@ internal class UserIptv(
     suspend fun indexedChannels(group: String?, source: String?, terms: List<String>, allowed: Set<String>?,
         hidden: Set<String>, limit: Int, alphabetical: Boolean,
         allowedChannels: Map<String, Boolean> = emptyMap(), hiddenChannels: Map<String, Boolean> = emptyMap(),
-        eventsOnly: Boolean = false, mediaKind:IptvMediaKind=IptvMediaKind.LIVE): List<LiveChannel> = withContext(Dispatchers.IO) {
+        eventsOnly: Boolean = false, mediaKind:IptvMediaKind=IptvMediaKind.LIVE,
+        groupMovies:Boolean=false,favourites:Set<String> = emptySet()): List<LiveChannel> = withContext(Dispatchers.IO) {
         val accounts = state.value.lists.filter { it.enabled && it.xtreamCacheKey.isNotEmpty() &&
             (source == null || source == it.name) }
         val xtream = if (eventsOnly) emptyList() else channelCache.channels(accounts, group, terms, allowed, hidden,
             limit, alphabetical, if(mediaKind==IptvMediaKind.LIVE)allowedChannels else emptyMap(),
             if(mediaKind==IptvMediaKind.LIVE)hiddenChannels else emptyMap(),mediaKind)
-        val playlists = playlistCache.channels(state.value.lists.filter { it.enabled && it.playlistCacheKey.isNotEmpty() &&
-            (source == null || source == it.name) }, group, terms, allowed, hidden, limit, alphabetical,
+        val lists=state.value.lists.filter { it.enabled && it.playlistCacheKey.isNotEmpty() && (source==null||source==it.name) }
+        val job=currentCoroutineContext()
+        val playlists = if(groupMovies&&mediaKind==IptvMediaKind.VOD&&!eventsOnly)
+            playlistCache.movies(lists,group,terms,allowed,hidden,favourites,limit,alphabetical){job.ensureActive()}
+        else playlistCache.channels(lists, group, terms, allowed, hidden, limit, alphabetical,
             allowedChannels, hiddenChannels, eventsOnly,mediaKind)
         val combined = xtream + playlists
         (if (alphabetical) combined.sortedBy { app.filmmerkezi.tv.core.TextKey.fold(it.name) } else combined).take(limit)
+    }
+
+    suspend fun movieSources(channel:LiveChannel,source:String?=null,includeHidden:Boolean=false):List<LiveChannel> = withContext(Dispatchers.IO) {
+        load()
+        val key=IptvMovieIdentity.key(channel)
+        if(key.isEmpty())return@withContext LiveChannels.channelMembers(channel)
+        val job=currentCoroutineContext()
+        val state=state.value
+        val lists=state.lists.filter{it.enabled&&(source==null||it.name==source)}
+        val hidden=if(includeHidden)emptySet()else state.hidden
+        val indexed=playlistCache.movieSources(lists.filter{it.playlistCacheKey.isNotEmpty()},key,hidden){job.ensureActive()}
+        val inline=lists.filter{!it.indexed&&it.xtream==null&&it.playlist.isNotEmpty()}.flatMap { list ->
+            UserIptvParser.playlist(list.playlist,list.id,list.name,trustedNormalized=true,forcedKind=list.importKind){job.ensureActive()}.channels
+                .filter{it.id !in hidden&&IptvMovieIdentity.key(it)==key}.map{it.copy(movieKey=key)}
+        }
+        (indexed+inline).distinctBy(LiveChannels::sourceKey)
     }
 
     suspend fun loadXtreamGroup(group: String, source: String?, force: Boolean,kind:IptvMediaKind=IptvMediaKind.LIVE): Boolean = withContext(Dispatchers.IO) {
@@ -732,11 +753,11 @@ internal class UserIptv(
         require(edited.xtream == null && edited.name.isNotEmpty() && edited.name.length <= 100 &&
             edited.offsetMinutes in -840..840)
         require(edited.guideAddress.isEmpty() || UserIptvNetwork.address(edited.guideAddress) != null)
-        importStream(old, edited, false, progress, totalBytes, open)
+        importStream(old, edited, false, progress, totalBytes, open=open)
     }
 
     private suspend fun importStream(old: IptvList?, input: IptvList, trusted: Boolean,
-        progress: (Int) -> Unit = {}, totalBytes: Long? = null, open: () -> InputStream): Unit = withContext(Dispatchers.IO) {
+        progress: (Int) -> Unit = {}, totalBytes: Long? = null, base:HttpUrl?=null, open: () -> InputStream): Unit = withContext(Dispatchers.IO) {
         check(access.withLock { running.add(input.id) }) { "IPTV operation in progress" }
         val key = UUID.randomUUID().toString()
         var status = IptvFileSync(input.id, input.name, totalBytes = totalBytes ?: old?.playlistCacheKey?.takeIf { trusted && it.isNotEmpty() }?.let { playlistCache.size(it) })
@@ -749,7 +770,7 @@ internal class UserIptv(
             val job = currentCoroutineContext()
             val result = open().use { playlistCache.writeStreaming(key, input, it, trusted,
                 progress = { count -> status(records = count); progress(count) },
-                bytesRead = { bytes -> if (bytes - status.bytes >= 256 * 1024 || bytes == status.totalBytes) status(bytes = bytes) }) { job.ensureActive() } }
+                bytesRead = { bytes -> if (bytes - status.bytes >= 256 * 1024 || bytes == status.totalBytes) status(bytes = bytes) }, base=base) { job.ensureActive() } }
             status(IptvSyncPhase.INDEXING, records = result.count)
             val address = input.guideAddress.ifBlank { result.guide }
             val previousGuide = old?.takeIf { it.guideAddress == input.guideAddress }?.guideXml.orEmpty()
@@ -780,6 +801,21 @@ internal class UserIptv(
         } finally { withContext(NonCancellable) { access.withLock { running.remove(input.id) } } }
     }
 
+    private suspend fun importAddress(old:IptvList?,input:IptvList) {
+        val url=requireNotNull(UserIptvNetwork.address(input.address))
+        val downloaded=try {
+            PlaylistDownload.fetch(url,context.cacheDir,
+                if(input.publicOnly)UserIptvNetwork.publicClient else UserIptvNetwork.client) { bytes ->
+                publishSync(IptvFileSync(input.id,input.name,bytes=bytes))
+            }
+        }catch(e:Exception) {
+            publishSync(IptvFileSync(input.id,input.name,phase=if(e is CancellationException)IptvSyncPhase.CANCELLED else IptvSyncPhase.FAILED))
+            throw e
+        }
+        try { importStream(old,input,false,totalBytes=downloaded.file.length(),base=downloaded.base){downloaded.file.inputStream()} }
+        finally {downloaded.file.delete()}
+    }
+
     suspend fun indexedPlaylistCount(list: IptvList): Int = withContext(Dispatchers.IO) {
         playlistCache.count(list.playlistCacheKey)
     }
@@ -796,9 +832,12 @@ internal class UserIptv(
             old.document != edited.document || old.xtream != edited.xtream || old.importKind != edited.importKind
         val guideChanged = bodyChanged || old.guideAddress != edited.guideAddress
         if (importedBody == null && edited.playlistCacheKey.isNotEmpty() && guideChanged &&
-            (edited.document == importedFile || old?.let { it.address == edited.address && it.document == edited.document && it.importKind != edited.importKind } == true)) {
+            (edited.document == importedFile || old?.let { it.address == edited.address && it.document == edited.document && it.xtream==null } == true)) {
             importStream(old, edited, true) { playlistCache.open(edited.playlistCacheKey) }
             return@withContext
+        }
+        if(streamNetworkLists&&importedBody==null&&edited.xtream==null&&edited.document.isEmpty()&&bodyChanged) {
+            importAddress(old,edited);return@withContext
         }
         transact(old, edited, bodyChanged, guideChanged, importedBody)
     }
@@ -818,6 +857,7 @@ internal class UserIptv(
                     try {
                         if (list.document == importedFile && list.playlistCacheKey.isNotEmpty())
                             importStream(list, list, true) { playlistCache.open(list.playlistCacheKey) }
+                        else if(streamNetworkLists&&list.xtream==null&&list.document.isEmpty())importAddress(list,list)
                         else transact(list, list, true, true)
                         access.withLock { retryNotBefore.remove(list.id) }
                     }
@@ -845,7 +885,8 @@ internal class UserIptv(
             startXtreamSync(id)
             return
         }
-        transact(entry, entry, true, true)
+        if(streamNetworkLists&&entry.xtream==null&&entry.document.isEmpty())importAddress(entry,entry)
+        else transact(entry, entry, true, true)
     }
 
     private suspend fun transact(old: IptvList?, input: IptvList, refreshPlaylist: Boolean, refreshGuide: Boolean,
@@ -1065,7 +1106,7 @@ internal class UserIptv(
         private const val storeLimit = 10 * 1024 * 1024
         @Volatile private var instance: UserIptv? = null
         fun get(context: Context) = instance ?: synchronized(this) {
-            instance ?: UserIptv(context.applicationContext).also { instance = it }
+            instance ?: UserIptv(context.applicationContext,streamNetworkLists=true).also { instance = it }
         }
     }
 }

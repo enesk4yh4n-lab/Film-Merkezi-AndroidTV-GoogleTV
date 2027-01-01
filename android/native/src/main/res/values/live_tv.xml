@@ -102,8 +102,8 @@
     <string name="iptv_empty_folder">Bu klasörde M3U veya M3U8 dosyası yok.</string>
     <string name="iptv_replace_file">Dosyayı değiştir</string>
     <string name="iptv_file_invalid">Dosya okunamadı. Geçerli bir M3U veya M3U8 listesi seçin.</string>
-    <string name="iptv_file_bytes_limit">Liste çok büyük. Dosyadan ekleme sınırı 64 MiB; işlenmiş önbellek sınırı 128 MiB.</string>
-    <string name="iptv_file_records_limit">Bir dosyada en fazla 250.000 benzersiz kayıt içe aktarılabilir.</string>
+    <string name="iptv_file_bytes_limit">Liste çok büyük. Liste başına sınır 64 MiB; işlenmiş önbellek sınırı 128 MiB.</string>
+    <string name="iptv_file_records_limit">Bir dosyada en fazla 200.000 benzersiz kayıt içe aktarılabilir.</string>
     <string name="iptv_file_line_limit">Dosyada çok uzun bir satır var. Satır sınırı 64 KiB.</string>
     <string name="iptv_import_progress">Liste içe aktarılıyor… %1$d kayıt işlendi.</string>
     <string name="iptv_file_unavailable">M3U dosyasına erişilemedi.</string>
@@ -123,7 +123,7 @@
     <string name="live_track_number">Parça %1$d</string>
     <string name="live_no_tracks">Seçilebilir parça yok.</string>
     <string name="iptv_import_kind">Liste içeriği</string>
-    <string name="iptv_import_auto">Otomatik</string>
+    <string name="iptv_import_auto">Otomatik / Karma</string>
     <string name="iptv_import_kind_hint">Liste türü belirtilmemişse Film veya Dizi seçin. Seçiminiz bu listenin bütün kayıtlarına uygulanır.</string>
     <string name="iptv_sync_background">Arka planda sürdür</string>
     <string name="iptv_sync_named">%1$s · %2$s</string>
@@ -137,4 +137,6 @@
     <string name="iptv_sync_records">%1$d kayıt</string>
     <string name="iptv_sync_categories">%1$d / %2$d kategori</string>
     <string name="iptv_source_web_page">Adres video yerine web sayfası döndürüyor. Bu kaynak için uyumlu çözümleyici eklentisi gerekli.</string>
+    <string name="iptv_source_codec">Bu cihaz bu kaynağın video veya ses biçimini desteklemiyor.</string>
+    <string name="iptv_trying_next_source">Alternatif kaynak deneniyor (%1$d/%2$d)…</string>
 </resources>

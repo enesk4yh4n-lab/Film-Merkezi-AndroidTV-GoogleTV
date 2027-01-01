@@ -42,7 +42,8 @@ internal class LiveTv(
     private val host: FrameLayout,
     private val fullScreenChanged: (Boolean) -> Unit,
     openSettings: () -> Unit,
-    private val repository: UserIptv = UserIptv.get(activity)
+    private val repository: UserIptv = UserIptv.get(activity),
+    private val mediaClientForTests:((okhttp3.HttpUrl)->okhttp3.OkHttpClient)?=null
 ) : LinearLayout(activity) {
     private val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val pluginPlaybackSession=PluginPlaybackSession(jobs)
@@ -70,7 +71,12 @@ internal class LiveTv(
     private var groupedChannels = emptyMap<String, LiveChannel>()
     private var chosen: LiveChannel? = null
     private var playing: LiveChannel? = null
-    private data class ChannelAttempt(val channels: List<LiveChannel>, var index: Int = 0)
+    private data class ChannelAttempt(
+        val channels: List<LiveChannel>,
+        val sourceChoices: List<LiveChannel> = channels,
+        var index: Int = 0,
+        var resumePosition: Long? = null
+    )
     private var channelAttempt: ChannelAttempt? = null
     private var sourceGeneration = 0L
     private var previousChannelKey: String? = null
@@ -98,7 +104,7 @@ internal class LiveTv(
     private var manualText=false
     private val controls = LivePlayerControls(activity, video, {
         playing?.let { prepareStream(it, channelAttempt) }
-    }, { handleBack() },{type,automatic->if(type==androidx.media3.common.C.TRACK_TYPE_TEXT)manualText=!automatic},{!manualText})
+    }, { handleBack() },{type,automatic->if(type==androidx.media3.common.C.TRACK_TYPE_TEXT)manualText=!automatic},{!manualText},::choosePlayingSource)
     private val infoTitle = ClassicUi.text(activity, s(R.string.live_tv), 19f, bold = true).apply{tag="live:info-title"}
     private val info = ClassicUi.text(activity, "", 12f, ClassicUi.muted)
     private val syncTitle = ClassicUi.text(activity, "", 10f, ClassicUi.gold).apply { maxLines=1;ellipsize=TextUtils.TruncateAt.END }
@@ -435,6 +441,8 @@ internal class LiveTv(
         stop(clearAttempt = false, preserveFullscreen = true)
         prepareStream(channels.first(), attempt)
     }
+    internal fun playMovieForTest(channel:LiveChannel){chosen=channel;play(channel)}
+    internal fun movieSourcesForTest(channel:LiveChannel){chosen=channel;chooseChannelSource(channel)}
     fun containsFocus() = hasFocus() || layer.hasFocus()
 
     private fun wireFocus() {
@@ -566,14 +574,53 @@ internal class LiveTv(
             }.setNegativeButton(R.string.tv_cancel, null).show()
     }
 
+    private var movieRequest:Job?=null
+    private fun withMovieSources(channel:LiveChannel,includeHidden:Boolean=tab==3,ready:(LiveChannel)->Unit) {
+        movieRequest?.cancel();dialog?.dismiss()
+        val selectedSource=source
+        val window=ClassicDialog.Builder(activity).setTitle(R.string.live_source).setMessage(R.string.tv_loading)
+            .setNegativeButton(R.string.tv_cancel,null).show()
+        dialog=window
+        movieRequest=jobs.launch {
+            try {
+                val sources=repository.movieSources(channel,selectedSource,includeHidden)
+                if(!active||!window.isShowing)return@launch
+                window.dismiss()
+                if(sources.isEmpty())stateText.setText(R.string.live_no_results)
+                else ready(channel.copy(movieGroup=false,variants=sources,sourceCount=sources.size))
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){if(window.isShowing){window.dismiss();stateText.setText(R.string.live_list_error)}}
+        }
+        window.setOnCancelListener{movieRequest?.cancel()}
+    }
+
+    private fun choosePlayingSource(origin: View) {
+        val current = playing ?: return
+        val candidates = channelAttempt?.sourceChoices.orEmpty()
+        if (candidates.size < 2) return
+        val player = engine ?: return
+        val timeout = video.controllerShowTimeoutMs
+        video.controllerShowTimeoutMs = 0
+        chooseChannelSource(current.copy(variants = candidates, sourceCount = candidates.size))
+        dialog?.onClosed {
+            video.controllerShowTimeoutMs = timeout
+            if (full && engine === player) {
+                video.showController()
+                origin.requestFocus()
+            }
+        }
+    }
+
     private fun chooseChannelSource(channel: LiveChannel) {
+        if(channel.movieGroup){withMovieSources(channel){chooseChannelSource(it)};return}
         val members = LiveChannels.channelMembers(channel)
         if (members.size < 2) {
             play(channel)
             return
         }
-        val labels = members.map { member ->
-            listOf(member.source, member.name, member.group).filter(String::isNotBlank).joinToString(" · ")
+        val labels = members.mapIndexed { index, member ->
+            val label=listOf(member.source, member.name, member.group).filter(String::isNotBlank).joinToString(" · ")
+            if(channel.movieKey.isNotEmpty())"${index+1}. $label"else label
         }
         val current = members.firstOrNull { LiveChannels.sameSource(it, playing) } ?: preferredSource(channel)
         dialog = ClassicDialog.Builder(activity).setTitle(R.string.live_source)
@@ -658,7 +705,7 @@ internal class LiveTv(
 
     private data class IndexedQuery(val group: String?, val source: String?, val query: String, val tab: Int, val alphabetical: Boolean,val kind:IptvMediaKind,
         val accounts: List<String>, val allowed: Set<String>?, val hidden: Set<String>,
-        val allowedChannels: Map<String, Boolean>, val hiddenChannels: Map<String, Boolean>, val revision: Long)
+        val allowedChannels: Map<String, Boolean>, val hiddenChannels: Map<String, Boolean>, val revision: Long,val favourites:Set<String>)
 
     private fun readIndexedChannels() {
         val state = repository.state.value
@@ -668,7 +715,7 @@ internal class LiveTv(
             when (tab) { 2 -> state.favourites; 3 -> state.hidden; else -> null },
             if (tab == 3) emptySet() else state.hidden,
             when (tab) { 2 -> state.channelFavourites; 3 -> state.channelHidden; else -> emptyMap() },
-            if (tab == 3) emptyMap() else state.channelHidden, repository.catalogueRevision.value)
+            if (tab == 3) emptyMap() else state.channelHidden, repository.catalogueRevision.value,state.favourites)
         val previous = lastIndexedQuery
         if (previous == null || previous.copy(revision = request.revision) != request) indexedLimit = 200
         if (request == previous && indexedReadLimit == indexedLimit) return
@@ -686,7 +733,7 @@ internal class LiveTv(
             try {
                 val terms = request.query.trim().split(Regex("\\s+")).filter(String::isNotBlank)
                 val rows = repository.indexedChannels(request.group, request.source, terms, request.allowed,
-                    request.hidden, limit + 1, request.alphabetical, request.allowedChannels, request.hiddenChannels, tab == 1,request.kind)
+                    request.hidden, limit + 1, request.alphabetical, request.allowedChannels, request.hiddenChannels, tab == 1,request.kind,groupMovies=true,favourites=request.favourites)
                 val guides = withContext(Dispatchers.Default) {
                     val now = System.currentTimeMillis()
                     val job = currentCoroutineContext()
@@ -726,8 +773,8 @@ internal class LiveTv(
         val matching = if (tab != 1 && group == null && source == null && terms.isEmpty()) grouped
         else LiveChannels.groupChannels(available.filter { channel ->
             (tab != 1 || channel.event) &&
-                (group == null || group == channel.group) && (source == null || source == channel.source) &&
-                (terms.isEmpty() || app.filmmerkezi.tv.core.TextKey.fold(channel.name).let { name -> terms.all { it in name } })
+                (channel.movieGroup || group == null || group == channel.group) && (channel.movieGroup || source == null || source == channel.source) &&
+                (channel.movieGroup || terms.isEmpty() || app.filmmerkezi.tv.core.TextKey.fold(channel.name).let { name -> terms.all { it in name } })
         })
         var rows = matching.filter { channel ->
             val preferences = channel.copy(variants = allChannelMembers(channel))
@@ -793,7 +840,8 @@ internal class LiveTv(
         val reveal = hidden && tab == 3
         jobs.launch {
             try {
-                val preferences = channel.copy(variants = allChannelMembers(channel))
+                val members=if(channel.movieGroup)repository.movieSources(channel,includeHidden=true)else allChannelMembers(channel)
+                val preferences = channel.copy(variants = members)
                 repository.toggleChannelPreference(preferences, hidden, reveal)
             }
             catch (e: CancellationException) { throw e }
@@ -808,12 +856,13 @@ internal class LiveTv(
             ?: members.firstOrNull { guides.containsKey(it.id) || indexedGuides.containsKey(it.id) }
             ?: members.firstOrNull()
         loadSiteGuide(guideChannel)
-        val isPlaying = members.any { LiveChannels.sameSource(it, playing) }
+        val isPlaying = channel?.movieKey?.takeIf(String::isNotEmpty)?.let{it==playing?.movieKey}==true || members.any { LiveChannels.sameSource(it, playing) }
         infoTitle.text = channel?.name?.let { if (isPlaying&&channel.mediaKind==IptvMediaKind.LIVE) "$it  ·  ${s(R.string.live_heading)}" else it }
             ?: s(R.string.live_tv)
         favourite.isEnabled = channel != null
-        channelSources.isEnabled = members.size > 1
-        channelSources.text = if (members.size > 1) "${s(R.string.live_source)} (${members.size})" else s(R.string.live_source)
+        val sourceCount=if(channel?.movieGroup==true)channel.sourceCount else members.size
+        channelSources.isEnabled = sourceCount > 1
+        channelSources.text = if (sourceCount > 1) "${s(R.string.live_source)} ($sourceCount)" else s(R.string.live_source)
         hideChannel.isEnabled = channel != null
         val hidden = channel?.let { repository.state.value.isHidden(it.copy(variants = allChannelMembers(it))) } == true
         hideChannel.setText(if (hidden) R.string.live_unhide else R.string.live_hide)
@@ -930,7 +979,9 @@ internal class LiveTv(
         }
     }
 
-    private fun play(channel: LiveChannel, first: LiveChannel = preferredSource(channel)) {
+    private fun play(channel: LiveChannel, selected: LiveChannel? = null) {
+        if(channel.movieGroup){withMovieSources(channel){play(it,selected)};return}
+        val first=selected?:preferredSource(channel)
         if(channel.xtreamSeriesId.isNotEmpty()){openXtreamEpisodes(channel);return}
         if (LiveChannels.sameSource(first, playing) && engine != null) {
             setFullscreen(true)
@@ -941,7 +992,13 @@ internal class LiveTv(
             if (LiveChannels.channelKey(current) != LiveChannels.channelKey(channel)) previousChannelKey = LiveChannels.channelKey(current)
         }
         val options = LiveChannels.channelMembers(channel)
-        channelAttempt = ChannelAttempt(listOf(first) + options.filterNot { LiveChannels.sameSource(it, first) })
+        val resume=playing?.takeIf{it.mediaKind==IptvMediaKind.VOD&&LiveChannels.channelKey(it)==LiveChannels.channelKey(channel)}
+            ?.let{engine?.currentPosition?.takeIf{it>=0}}
+        channelAttempt = ChannelAttempt(
+            listOf(first) + options.filterNot { LiveChannels.sameSource(it, first) },
+            sourceChoices = options,
+            resumePosition = resume
+        )
         stop(clearAttempt = false, preserveFullscreen = keepFullscreen)
         prepareStream(first, channelAttempt)
     }
@@ -973,7 +1030,10 @@ internal class LiveTv(
     private fun preferredSource(channel: LiveChannel): LiveChannel {
         val members = LiveChannels.channelMembers(channel)
         val preferred = if (channel.event) null else repository.preferredLiveSource(LiveChannels.preferenceKey(channel))
-        return members.firstOrNull { preferred != null && LiveChannels.sourceFingerprint(it) == preferred } ?: members.first()
+        return members.firstOrNull { preferred != null && LiveChannels.sourceFingerprint(it) == preferred }
+            ?:members.firstOrNull { member -> member.movieKey.isNotEmpty()&&repository.preferredLiveSource(
+                UpdateProtocol.sha(("VOD:"+LiveChannels.sourceKey(member)).toByteArray()))==LiveChannels.sourceFingerprint(member) }
+            ?: members.first()
     }
 
     fun handleRemoteKey(event: KeyEvent): Boolean {
@@ -990,7 +1050,10 @@ internal class LiveTv(
         val selected = if (direction == 0) rows.indexOfFirst { row ->
             LiveChannels.channelMembers(row.channel).any { LiveChannels.channelKey(it) == previousChannelKey }
         } else {
-            val current = rows.indexOfFirst { row -> LiveChannels.channelMembers(row.channel).any { LiveChannels.sameSource(it, playing) } }
+            val current = rows.indexOfFirst { row ->
+                row.channel.movieKey.isNotEmpty()&&row.channel.movieKey==playing?.movieKey ||
+                    LiveChannels.channelMembers(row.channel).any { LiveChannels.sameSource(it, playing) }
+            }
             if (current < 0) {
                 if (direction > 0) 0 else rows.lastIndex
             } else Math.floorMod(current + direction, rows.size)
@@ -1004,20 +1067,41 @@ internal class LiveTv(
         return true
     }
 
+    internal var lastPlaybackFailure:String?=null
+        private set
+    private fun playbackFailure(error:Throwable):String {
+        val chain=generateSequence(error){it.cause}.take(12).toList()
+        val http=chain.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+            ?:chain.filterIsInstance<app.filmmerkezi.tv.core.DataFailure>().firstOrNull()?.httpCode
+        return when {
+            http!=null->"HTTP $http"
+            chain.any{it is java.net.UnknownHostException}->"DNS"
+            chain.any{it is javax.net.ssl.SSLException}->"TLS"
+            chain.any{it is java.net.SocketTimeoutException}->"TIMEOUT"
+            error is PlaybackException && error.errorCode in 4001..4999->"CODEC: ${error.errorCodeName}"
+            error is PlaybackException->error.errorCodeName
+            chain.any{it is app.filmmerkezi.tv.core.DataFailure&&it.kind==app.filmmerkezi.tv.core.FailureKind.UNSUPPORTED}->"HTML / RESOLVER_REQUIRED"
+            else->"NETWORK / ${error.javaClass.simpleName}"
+        }
+    }
+
     private fun prepareStream(channel: LiveChannel, attempt: ChannelAttempt? = channelAttempt) {
+        lastPlaybackFailure=null
         val generation = ++sourceGeneration
         resolving?.cancel()
         if(channel.listId.isNotEmpty()&&channel.xtreamOrigin.isEmpty()) {
             stateText.setText(R.string.live_loading)
             resolving=jobs.launch {
                 try {
-                    val source=IptvEmbeddedSources.resolve(activity,channel.url)?:UserIptvMedia.probe(channel)
+                    val source=IptvEmbeddedSources.resolve(activity,channel.url)
+                    val inspected=if(source==null)UserIptvMedia.inspect(channel,UserIptvNetwork.userMediaAddress(channel.url)?.let{mediaClientForTests?.invoke(it)})else null
                     if(generation!=sourceGeneration)return@launch
-                    if(source==null)startPlayer(channel,channel.url)
+                    if(source==null)startPlayer(channel,inspected?.url?:channel.url,sniffedMime=inspected?.format?.mime)
                     else startPlayer(channel,source.url,source.referer,source)
                 }catch(e:CancellationException){throw e}
                 catch(e:Exception){
                     if(generation==sourceGeneration) {
+                        lastPlaybackFailure=playbackFailure(e)
                         val code=(e as? app.filmmerkezi.tv.core.DataFailure)?.httpCode
                         advanceSource(attempt,if(code!=null)activity.getString(R.string.iptv_source_http,code)
                             else if((e as? app.filmmerkezi.tv.core.DataFailure)?.kind==app.filmmerkezi.tv.core.FailureKind.UNSUPPORTED)
@@ -1080,13 +1164,24 @@ internal class LiveTv(
             if (full) Toast.makeText(activity, R.string.live_failed, Toast.LENGTH_SHORT).show()
             return
         }
+        if(playing?.mediaKind==IptvMediaKind.VOD)engine?.currentPosition?.takeIf{it>0}?.let{attempt.resumePosition=it}
         stop(clearAttempt = false, preserveFullscreen = true)
         attempt.index++
-        stateText.setText(R.string.live_loading)
         prepareStream(attempt.channels[attempt.index], attempt)
+        if (channelAttempt === attempt && engine == null) showSourceProgress(attempt)
+    }
+
+    private fun showSourceProgress(attempt: ChannelAttempt) {
+        val message = activity.getString(R.string.iptv_trying_next_source, attempt.index + 1, attempt.channels.size)
+        stateText.text = message
+        videoStatus.text = message
+        videoStatus.visibility = VISIBLE
+        layer.visibility = VISIBLE
+        positionVideo()
     }
 
     private var resolving: Job? = null
+    private var bufferingTimeout: Job? = null
 
     private fun broadcasterPageClient(policy: CommonNetworkPolicy): okhttp3.OkHttpClient {
         val browserClient = UserIptvNetwork.client.newBuilder().addInterceptor { chain ->
@@ -1095,7 +1190,7 @@ internal class LiveTv(
         return NetworkPermissionGate.client(browserClient, "site") { policy.allows(it, CommonNetworkPolicy.Use.SITE) }
     }
 
-    private fun startPlayer(channel: LiveChannel, address: String, referer: String = "",source:app.filmmerkezi.tv.core.ResolvedSource?=null) {
+    private fun startPlayer(channel: LiveChannel, address: String, referer: String = "",source:app.filmmerkezi.tv.core.ResolvedSource?=null,sniffedMime:String?=null) {
         val origin = XtreamIptv.server(channel.xtreamOrigin)
         val mediaUrl = (if (origin != null) UserIptvNetwork.xtreamAddress(address)?.takeIf {
             UserIptvNetwork.sameOrigin(it, origin)
@@ -1113,11 +1208,12 @@ internal class LiveTv(
             if (policy.publicLiveMedia) UserIptvNetwork.publicClient
             else NetworkPermissionGate.client(UserIptvNetwork.client, "media") { policy.allows(it, CommonNetworkPolicy.Use.MEDIA) }
         }
-        val cookieClient=if(source?.sessionCookies?.isNotEmpty()==true)baseClient.newBuilder().cookieJar(
-            app.filmmerkezi.tv.SessionCookies(app.filmmerkezi.tv.core.Contracts.source(source))).build()else baseClient
+        val transport=mediaClientForTests?.invoke(mediaUrl)?:baseClient
+        val cookieClient=if(source?.sessionCookies?.isNotEmpty()==true)transport.newBuilder().cookieJar(
+            app.filmmerkezi.tv.SessionCookies(app.filmmerkezi.tv.core.Contracts.source(source))).build()else transport
         val client=source?.let{app.filmmerkezi.tv.PlaybackRequestSessions.client(app.filmmerkezi.tv.core.Contracts.source(it),cookieClient)}?:cookieClient
         val item = MediaItem.Builder().setMediaId(channel.id).setUri(mediaUrl.toString())
-        UserIptvParser.mediaMime(mediaUrl)?.let(item::setMimeType)
+        (sniffedMime?:UserIptvParser.mediaMime(mediaUrl))?.let(item::setMimeType)
         if(source?.type==app.filmmerkezi.tv.core.StreamType.HLS)item.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
         if(source?.type==app.filmmerkezi.tv.core.StreamType.DASH)item.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD)
         item.setSubtitleConfigurations(source?.subtitles.orEmpty().filter{UserIptvNetwork.publicAddress(it.url)!=null}.map{subtitle->
@@ -1126,9 +1222,7 @@ internal class LiveTv(
                 .setMimeType(if(subtitle.format.equals("srt",true))androidx.media3.common.MimeTypes.APPLICATION_SUBRIP else androidx.media3.common.MimeTypes.TEXT_VTT).build()
         })
         val upstream = OkHttpDataSource.Factory(client)
-        upstream.setDefaultRequestProperties(channel.requestHeaders+source?.headers.orEmpty()+
-            (if(source?.userAgent?.isNotBlank()==true)mapOf("User-Agent" to source.userAgent)else emptyMap())+
-            (if(referer.isNotEmpty())mapOf("Referer" to referer)else emptyMap()))
+        upstream.setDefaultRequestProperties(IptvRequestHeaders.build(channel,source,referer))
         val factory = DefaultMediaSourceFactory(DataSource.Factory {
             val dataSource = upstream.createDataSource()
             object : DataSource by dataSource {
@@ -1138,6 +1232,9 @@ internal class LiveTv(
                 override fun close() = privateIo { dataSource.close() }
             }
         })
+        val attempt = channelAttempt
+        val hasAlternative = attempt != null && attempt.index + 1 < attempt.channels.size
+        if (hasAlternative) factory.setLoadErrorHandlingPolicy(app.filmmerkezi.tv.PlaybackLoadPolicy())
         pluginPlaybackSession.activate(source?.let(app.filmmerkezi.tv.core.Contracts::source))
         if (LiveChannels.sameSource(channel, playing)) engine?.let {
             it.setMediaSource(factory.createMediaSource(item.build()))
@@ -1156,13 +1253,14 @@ internal class LiveTv(
         player.trackSelectionParameters=LivePlaybackPreferences.defaults(player.trackSelectionParameters,preferences)
         playing = channel
         showInfo()
-        controls.show(full, chosen?.name ?: channel.name,channel.mediaKind==IptvMediaKind.LIVE)
+        controls.show(full, chosen?.name ?: channel.name,channel.mediaKind==IptvMediaKind.LIVE, channelAttempt?.channels?.size ?: 0)
         fullscreen.isEnabled = true
         layer.visibility = VISIBLE
         video.player = player
         positionVideo()
         videoStatus.visibility = VISIBLE
-        videoStatus.setText(R.string.live_loading)
+        if (attempt != null && attempt.index > 0) showSourceProgress(attempt)
+        else videoStatus.setText(R.string.live_loading)
         player.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks:androidx.media3.common.Tracks){
                 if(engine===player&&!manualText){
@@ -1177,6 +1275,20 @@ internal class LiveTv(
             }
 
             override fun onEvents(player: Player, events: Player.Events) {
+                if (engine === player && (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) ||
+                        events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED))) {
+                    val waiting = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
+                    if (!waiting) {
+                        bufferingTimeout?.cancel()
+                        bufferingTimeout = null
+                    } else if (hasAlternative && bufferingTimeout?.isActive != true) {
+                        bufferingTimeout = jobs.launch {
+                            delay(20_000)
+                            if (engine === player && player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+                                advanceSource(attempt)
+                        }
+                    }
+                }
                 if (engine === player && (events.contains(Player.EVENT_TIMELINE_CHANGED) ||
                         events.contains(Player.EVENT_AVAILABLE_COMMANDS_CHANGED))) controls.updateTimeline()
             }
@@ -1188,16 +1300,22 @@ internal class LiveTv(
             }
             override fun onPlayerError(error: PlaybackException) {
                 if (engine !== player) return
-                advanceSource(channelAttempt)
+                lastPlaybackFailure=playbackFailure(error)
+                val message=when {
+                    lastPlaybackFailure!!.startsWith("HTTP ")->activity.getString(R.string.iptv_source_http,lastPlaybackFailure!!.substringAfter("HTTP ").toInt())
+                    lastPlaybackFailure!!.startsWith("CODEC")->activity.getString(R.string.iptv_source_codec)
+                    else->s(R.string.iptv_source_prepare_failed)
+                }
+                advanceSource(channelAttempt,message)
             }
         })
-        player.setMediaItem(item.build())
+        player.setMediaItem(item.build(),if(channel.mediaKind==IptvMediaKind.VOD)channelAttempt?.resumePosition?:0L else 0L)
         player.prepare()
         player.play()
     }
 
     private inline fun <T> privateIo(action: () -> T): T = try { action() }
-    catch (_: IOException) { throw IOException("IPTV media request failed") }
+    catch (e: IOException) { throw IOException("IPTV media request failed",e) }
 
     private fun signedPolicy(channel: LiveChannel) = runCatching {
         val state = manager.store.snapshot()
@@ -1206,7 +1324,7 @@ internal class LiveTv(
     }.getOrNull()
 
     private fun positionVideo() {
-        if (engine == null) return
+        if (engine == null && layer.visibility != VISIBLE) return
         val params = if (full) FrameLayout.LayoutParams(-1, -1) else {
             if (preview.width == 0 || preview.height == 0) return
             val anchor = IntArray(2)
@@ -1227,7 +1345,7 @@ internal class LiveTv(
         full = value
         fullScreenChanged(value)
         positionVideo()
-        controls.show(value, playing?.name.orEmpty(),playing?.mediaKind==IptvMediaKind.LIVE)
+        controls.show(value, playing?.name.orEmpty(),playing?.mediaKind==IptvMediaKind.LIVE, channelAttempt?.channels?.size ?: 0)
         if (!value) focusRow()
     }
 
@@ -1257,6 +1375,8 @@ internal class LiveTv(
         if (clearAttempt) channelAttempt = null
         resolving?.cancel()
         resolving = null
+        bufferingTimeout?.cancel()
+        bufferingTimeout = null
         if (full && !preserveFullscreen) setFullscreen(false)
         video.player = null
         engine?.release()
@@ -1368,8 +1488,9 @@ internal class LiveTv(
             holder.number.text = row.number.toString().padStart(2, '0')
             holder.title.text = channel.name
             val sources = members.map(LiveChannel::source).filter(String::isNotBlank).distinct()
+            val sourceCount=if(channel.movieGroup)channel.sourceCount else members.size
             holder.detail.text = listOf(
-                if (members.size > 1) listOf(activity.getString(R.string.live_channel_sources_count, members.size),
+                if (sourceCount > 1) listOf(activity.getString(R.string.live_channel_sources_count, sourceCount),
                     sources.joinToString(" / ")).filter(String::isNotBlank).joinToString(" · ")
                 else sources.firstOrNull().orEmpty(),
                 channel.group

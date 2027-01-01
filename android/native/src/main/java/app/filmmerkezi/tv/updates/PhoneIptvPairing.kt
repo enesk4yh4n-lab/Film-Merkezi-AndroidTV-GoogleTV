@@ -1,6 +1,7 @@
 package app.filmmerkezi.tv.updates
 
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.ensureActive
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -21,15 +22,17 @@ internal class PhoneIptvPairing(
 ) : AutoCloseable {
     companion object {
         const val ENDPOINT = "https://film-merkezi-iptv-pairing.kaynakkod.workers.dev"
-        const val MAX_BYTES = 10 * 1024 * 1024
+        const val MAX_BYTES = 64 * 1024 * 1024
+        const val LEGACY_BYTES = 10 * 1024 * 1024
     }
     enum class Problem { NETWORK, FORMAT, EXPIRED, RATE, CANCELLED }
     class Failure(val problem: Problem, cause:Throwable?=null) : IOException("Phone transfer: ${problem.name}",cause)
-    data class Session(val code: String, val phoneUrl: String, internal val token: String, internal val until: Long)
+    data class Session(val code: String, val phoneUrl: String, internal val token: String, internal val until: Long, val maxFile:Int=LEGACY_BYTES, val chunkBytes:Int=0)
     data class Offer(val name: String, val kind: String, val size: Long)
     sealed interface Payload {
         data class File(val name: String, val text: String) : Payload
         data class Url(val name: String, val address: String) : Payload
+        data class DiskFile(val name:String,val file:java.io.File):Payload
     }
     private val base = endpoint.toHttpUrl().also {
         require(it.isHttps && it.port == 443 && it.encodedPath == "/" && it.query == null &&
@@ -38,6 +41,7 @@ internal class PhoneIptvPairing(
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .callTimeout(12, TimeUnit.SECONDS).build()
     private val calls = Collections.newSetFromMap(ConcurrentHashMap<Call, Boolean>())
+    private val temporaryFiles=Collections.newSetFromMap(ConcurrentHashMap<java.io.File,Boolean>())
     @Volatile private var closed = false
     @Volatile private var session: Session? = null
 
@@ -45,12 +49,15 @@ internal class PhoneIptvPairing(
     suspend fun start(): Session {
         if (closed) throw Failure(Problem.CANCELLED)
         check(session == null)
-        val value = json(exchange("/api/sessions", JSONObject(), 131072))
+        val value = json(exchange("/api/sessions", JSONObject().put("transfer",2), 131072))
         val code = value.optString("code")
         val token = value.optString("token")
         if (value.optInt("protocol") != 1 || !code.matches(Regex("[0-9]{6}")) ||
             !token.matches(Regex("[a-f0-9]{64}"))) throw Failure(Problem.FORMAT)
-        return Session(code, "$base/#$code", token, now() + value.optLong("expiresIn", 300).coerceIn(1, 300) * 1000)
+        val chunk=value.optInt("chunkBytes",0)
+        val maximum=value.optInt("maxFile",LEGACY_BYTES)
+        if(maximum !in 1..MAX_BYTES || chunk==0&&maximum>LEGACY_BYTES || chunk!=0&&(chunk !in 65536..1048576||chunk%65536!=0))throw Failure(Problem.FORMAT)
+        return Session(code, "$base/#$code", token, now() + value.optLong("expiresIn", 300).coerceIn(1, 300) * 1000,maximum,chunk)
             .also { session = it }
     }
     suspend fun status(): Offer? {
@@ -63,7 +70,7 @@ internal class PhoneIptvPairing(
                 val kind = offer.optString("kind")
                 val size = offer.optLong("size")
                 if (name.isBlank() || name.length > 100 || name.any(Char::isISOControl) ||
-                    kind !in setOf("file", "url") || size !in 1..MAX_BYTES.toLong()) throw Failure(Problem.FORMAT)
+                    kind !in setOf("file", "url") || size !in 1..(session?.maxFile?:LEGACY_BYTES).toLong()) throw Failure(Problem.FORMAT)
                 Offer(name, kind, size)
             }
             else -> throw Failure(Problem.EXPIRED)
@@ -71,13 +78,52 @@ internal class PhoneIptvPairing(
     }
     /** Only call from the explicit TV confirmation action. This does not modify the library. */
     suspend fun payload(offer: Offer): Payload {
-        val text = action("payload", MAX_BYTES).toString(Charsets.UTF_8)
+        val text = action("payload", LEGACY_BYTES).toString(Charsets.UTF_8)
         return if (offer.kind == "file") Payload.File(offer.name, text) else {
             val address = json(text.toByteArray()).optString("url")
             if (address.length > 2048 || UserIptvNetwork.address(address) == null) throw Failure(Problem.FORMAT)
             Payload.Url(offer.name, address)
         }
     }
+    /** Raw bytes are spooled on IO: UTF-8 characters can span any transfer boundary. */
+    suspend fun payloadToFile(offer:Offer,directory:java.io.File,progress:(Long,Long)->Unit={_,_->}):Payload =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if(offer.kind!="file")return@withContext payload(offer)
+            val current=session?:throw Failure(Problem.EXPIRED)
+            if(offer.size !in 1..current.maxFile.toLong())throw Failure(Problem.FORMAT)
+            val target=java.io.File.createTempFile("iptv-phone-",".m3u",directory)
+            temporaryFiles.add(target)
+            try {
+                target.outputStream().buffered().use { output ->
+                    var offset=0L
+                    val step=if(current.chunkBytes==0)current.maxFile else current.chunkBytes
+                    while(offset<offer.size) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        val length=minOf(step.toLong(),offer.size-offset).toInt()
+                        var bytes:ByteArray?=null
+                        for(attempt in 0..2) {
+                            try {
+                                bytes=if(current.chunkBytes==0)action("payload",length)else {
+                                    if(remainingSeconds()==0)throw Failure(Problem.EXPIRED)
+                                    exchange("/api/sessions/${current.code}/payload",JSONObject().put("token",current.token)
+                                        .put("offset",offset).put("length",length),length)
+                                }
+                                break
+                            } catch(e:Failure) {
+                                if(e.problem!=Problem.NETWORK||attempt==2)throw e
+                                kotlinx.coroutines.delay(250L*(attempt+1))
+                            }
+                        }
+                        val part=bytes?:throw Failure(Problem.NETWORK)
+                        if(part.size!=length)throw Failure(Problem.FORMAT)
+                        output.write(part);offset+=length;progress(offset,offer.size)
+                    }
+                }
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if(closed)throw Failure(Problem.CANCELLED)
+                Payload.DiskFile(offer.name,target)
+            } catch(e:Exception){temporaryFiles.remove(target);target.delete();throw e}
+        }
     suspend fun complete() {
         action("complete", 131072)
         session = null
@@ -123,6 +169,7 @@ internal class PhoneIptvPairing(
         if (closed) return
         closed = true
         calls.forEach(Call::cancel)
+        temporaryFiles.forEach{it.delete()};temporaryFiles.clear()
         val current = session
         session = null
         if (current != null) {

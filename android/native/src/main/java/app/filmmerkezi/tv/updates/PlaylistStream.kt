@@ -12,7 +12,7 @@ internal class PlaylistImportLimit(val kind: Kind) : IOException("Playlist impor
 internal object PlaylistStream {
     const val fileLimit = 64 * 1024 * 1024
     const val cacheLimit = 128 * 1024 * 1024
-    const val recordLimit = 250_000
+    const val recordLimit = 200_000
     const val lineLimit = 64 * 1024
 
     fun lines(source: InputStream, limit: Int, bytesRead: (Long) -> Unit = {}, check: () -> Unit = {}): Sequence<String> = sequence {

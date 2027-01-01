@@ -108,4 +108,33 @@ class PhoneIptvPairingTest {
             try{client.start();fail("HTTP error accepted")}catch(e:PhoneIptvPairing.Failure){assertEquals(problem,e.problem)}finally{client.close()}
         }
     }
+    @Test fun transferTwoSpoolsUtf8AcrossChunksAndRetriesTheSameOffset():Unit=runBlocking {
+        val part=65536
+        val data=("x".repeat(part-1)+"İstanbul\n").toByteArray()
+        val offsets=mutableListOf<Long>();var failed=false
+        val http=OkHttpClient.Builder().addInterceptor { chain ->
+            val request=chain.request()
+            val buffer=okio.Buffer();request.body!!.writeTo(buffer);val body=JSONObject(buffer.readUtf8())
+            val bytes=when(request.url.encodedPath.substringAfterLast('/')) {
+                "sessions"->{assertEquals(2,body.getInt("transfer"));JSONObject().put("protocol",1).put("code","123456").put("token",token)
+                    .put("maxFile",PhoneIptvPairing.MAX_BYTES).put("chunkBytes",part).toString().toByteArray()}
+                "payload"->{val offset=body.getLong("offset");offsets.add(offset)
+                    if(offset==part.toLong()&&!failed){failed=true;throw java.io.IOException("transient")}
+                    data.copyOfRange(offset.toInt(),offset.toInt()+body.getInt("length"))}
+                else->"{}".toByteArray()
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("Fixture").code(200).body(bytes.toResponseBody()).build()
+        }.build()
+        val folder=java.nio.file.Files.createTempDirectory("phone-chunk-test").toFile()
+        val client=PhoneIptvPairing(http,"https://pair.example")
+        try {
+            client.start()
+            val payload=client.payloadToFile(PhoneIptvPairing.Offer("list","file",data.size.toLong()),folder) as PhoneIptvPairing.Payload.DiskFile
+            assertArrayEquals(data,payload.file.readBytes())
+            assertEquals(listOf(0L,part.toLong(),part.toLong()),offsets)
+            assertTrue(payload.file.readText().endsWith("İstanbul\n"))
+            payload.file.delete()
+        } finally {client.close();folder.delete()}
+    }
+
 }

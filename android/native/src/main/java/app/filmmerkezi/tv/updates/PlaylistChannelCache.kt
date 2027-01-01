@@ -10,19 +10,36 @@ import java.io.InputStream
 
 /** Immutable generations: publish the generation in user-iptv.json only after both writes succeed. */
 internal class PlaylistChannelCache(context: Context, directory: File, name: String) : SQLiteOpenHelper(
-    context.applicationContext, name, null, 3
+    context.applicationContext, name, null, 4
 ) {
     private val bodies = File(directory, "$name-bodies")
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE entry(owner TEXT NOT NULL, position INTEGER NOT NULL,
             stable TEXT NOT NULL, name TEXT NOT NULL, searchable TEXT NOT NULL, category TEXT NOT NULL,
             guide TEXT NOT NULL, logo TEXT NOT NULL, url TEXT NOT NULL, event INTEGER NOT NULL,
-            channel_key TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'LIVE', request_headers TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(owner,position))""")
+            channel_key TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'LIVE', request_headers TEXT NOT NULL DEFAULT '{}', movie_key TEXT NOT NULL DEFAULT '', PRIMARY KEY(owner,position))""")
         db.execSQL("CREATE INDEX entry_group ON entry(owner,category,position)")
+        db.execSQL("CREATE INDEX entry_movie ON entry(movie_key,owner,position)")
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if(oldVersion<2) db.execSQL("ALTER TABLE entry ADD COLUMN kind TEXT NOT NULL DEFAULT 'LIVE'")
         if(oldVersion<3) db.execSQL("ALTER TABLE entry ADD COLUMN request_headers TEXT NOT NULL DEFAULT '{}'")
+        if(oldVersion<4) {
+            db.execSQL("ALTER TABLE entry ADD COLUMN movie_key TEXT NOT NULL DEFAULT ''")
+            db.compileStatement("UPDATE entry SET movie_key=? WHERE owner=? AND position=?").use { update ->
+                db.rawQuery("SELECT owner,position,name FROM entry WHERE kind='VOD'",null).use { rows ->
+                    while(rows.moveToNext()) {
+                        update.bindString(1,IptvMovieIdentity.movie(rows.getString(2))?.key.orEmpty())
+                        update.bindString(2,rows.getString(0));update.bindLong(3,rows.getLong(1));update.executeUpdateDelete()
+                    }
+                }
+            }
+            db.execSQL("CREATE INDEX entry_movie ON entry(movie_key,owner,position)")
+        }
+    }
+    override fun onOpen(db:SQLiteDatabase) {
+        super.onOpen(db)
+        if(!db.isReadOnly)db.execSQL("CREATE INDEX IF NOT EXISTS entry_source ON entry(stable,owner)")
     }
     private fun body(key: String): AtomicFile {
         require(key.matches(Regex("[a-f0-9-]{36}")))
@@ -39,7 +56,7 @@ internal class PlaylistChannelCache(context: Context, directory: File, name: Str
 
     /** The temporary identity table and new generation share one transaction: cancel/failure rolls both back. */
     fun writeStreaming(key: String, list: IptvList, source: InputStream, trusted: Boolean = false,
-        progress: (Int) -> Unit = {}, bytesRead: (Long) -> Unit = {}, check: () -> Unit): Imported {
+        progress: (Int) -> Unit = {}, bytesRead: (Long) -> Unit = {}, base:okhttp3.HttpUrl?=null, check: () -> Unit): Imported {
         val target = body(key)
         val raw = target.startWrite()
         val output = raw.buffered(32 * 1024)
@@ -61,10 +78,10 @@ internal class PlaylistChannelCache(context: Context, directory: File, name: Str
                     stable TEXT NOT NULL, location TEXT NOT NULL, UNIQUE(stable,location))""")
                 var guide = ""
                 db.compileStatement("INSERT OR IGNORE INTO playlist_import_identity(position,stable,location) VALUES(?,?,?)").use { seen ->
-                    db.compileStatement("INSERT INTO entry(owner,position,stable,name,searchable,category,guide,logo,url,event,channel_key,kind,request_headers) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").use { statement ->
+                    db.compileStatement("INSERT INTO entry(owner,position,stable,name,searchable,category,guide,logo,url,event,channel_key,kind,request_headers,movie_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").use { statement ->
                         guide = UserIptvParser.scan(PlaylistStream.lines(source,
                             if (trusted) PlaylistStream.cacheLimit else PlaylistStream.fileLimit, bytesRead = bytesRead, check = check),
-                            list.id, list.name, check = check, forcedKind = list.importKind, header = ::append) { row, location, normalized ->
+                            list.id, list.name, base=base, check = check, forcedKind = list.importKind, header = ::append) { row, location, normalized ->
                             val hash = UpdateProtocol.sha(location.toByteArray(Charsets.UTF_8))
                             seen.bindLong(1, count.toLong()); seen.bindString(2, row.id); seen.bindString(3, hash)
                             if (seen.executeInsert() != -1L) {
@@ -72,7 +89,7 @@ internal class PlaylistChannelCache(context: Context, directory: File, name: Str
                                 listOf(key, count.toString(), row.id, row.name, TextKey.fold(row.name), row.group,
                                     row.tvgId, row.logo, row.url, if (row.event) "1" else "0",
                                     LiveChannels.channelNameKey(row.name), row.mediaKind.name,
-                                    org.json.JSONObject(row.requestHeaders).toString()).forEachIndexed { index, value ->
+                                    org.json.JSONObject(row.requestHeaders).toString(),IptvMovieIdentity.key(row)).forEachIndexed { index, value ->
                                     statement.bindString(index + 1, value)
                                 }
                                 statement.executeInsert()
@@ -125,12 +142,12 @@ internal class PlaylistChannelCache(context: Context, directory: File, name: Str
             val db = writableDatabase
             db.beginTransaction()
             try {
-                db.compileStatement("INSERT INTO entry(owner,position,stable,name,searchable,category,guide,logo,url,event,channel_key,kind,request_headers) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").use { statement ->
+                db.compileStatement("INSERT INTO entry(owner,position,stable,name,searchable,category,guide,logo,url,event,channel_key,kind,request_headers,movie_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").use { statement ->
                     parsed.channels.forEachIndexed { position, row ->
                         check()
                         listOf(key, position.toString(), row.id, row.name, TextKey.fold(row.name), row.group,
                             row.tvgId, row.logo, row.url, if (row.event) "1" else "0",
-                            LiveChannels.channelNameKey(row.name),row.mediaKind.name,org.json.JSONObject(row.requestHeaders).toString()).forEachIndexed { index, value ->
+                            LiveChannels.channelNameKey(row.name),row.mediaKind.name,org.json.JSONObject(row.requestHeaders).toString(),IptvMovieIdentity.key(row)).forEachIndexed { index, value ->
                             statement.bindString(index + 1, value)
                         }
                         statement.executeInsert()
@@ -192,6 +209,102 @@ internal class PlaylistChannelCache(context: Context, directory: File, name: Str
             }
         }
     }
+    private val movieColumns="stable,name,category,url,guide,logo,event,channel_key,owner,request_headers,movie_key,searchable"
+    private fun movieRow(cursor:android.database.Cursor,lists:Map<String,IptvList>):LiveChannel {
+        val list=lists.getValue(cursor.getString(8))
+        val headers=org.json.JSONObject(cursor.getString(9))
+        return LiveChannel(cursor.getString(0),cursor.getString(1),cursor.getString(2),cursor.getString(3),false,
+            tvgId=cursor.getString(4),logo=cursor.getString(5),event=cursor.getInt(6)!=0,listId=list.id,
+            source=list.name,publicOnly=list.publicOnly,mediaKind=IptvMediaKind.VOD,
+            requestHeaders=headers.keys().asSequence().associateWith{headers.getString(it)},movieKey=cursor.getString(10))
+    }
+
+    /** LIMIT counts films, not sources. Only representative rows enter the UI heap. */
+    fun movies(lists:List<IptvList>,group:String?,terms:List<String>,allowed:Set<String>?,hidden:Set<String>,
+        favourites:Set<String>,limit:Int,alphabetical:Boolean,check:()->Unit={}):List<LiveChannel> {
+        if(lists.isEmpty()||allowed?.isEmpty()==true)return emptyList()
+        val byKey=lists.associateBy(IptvList::playlistCacheKey)
+        val owners=byKey.keys.toList();val placeholders=owners.joinToString(","){"?"}
+        val foldedTerms=terms.map(TextKey::fold)
+        val result=ArrayList<LiveChannel>()
+        fun appendMovie(identityKey:String) {
+            check()
+            val known=!identityKey.contains(':')
+            val selection=if(known)"movie_key=? AND owner IN ($placeholders) AND kind='VOD'"
+                else "owner=? AND position=? AND owner IN ($placeholders) AND kind='VOD'"
+            val arguments=(if(known)listOf(identityKey)else listOf(identityKey.substringBeforeLast(':'),identityKey.substringAfterLast(':')))+owners
+            var primary:LiveChannel?=null;var favourite:LiveChannel?=null;var count=0
+            readableDatabase.rawQuery("SELECT $movieColumns FROM entry WHERE $selection ORDER BY owner,position",arguments.toTypedArray()).use { rows ->
+                while(rows.moveToNext()) {
+                    check()
+                    val id=rows.getString(0)
+                    if(id in hidden)continue
+                    count++
+                    if(allowed!=null&&id !in allowed)continue
+                    if(primary==null&&(group==null||rows.getString(2)==group)&&foldedTerms.all{rows.getString(11).contains(it)})primary=movieRow(rows,byKey)
+                    if(favourite==null&&id in favourites)favourite=movieRow(rows,byKey)
+                }
+            }
+            val row=primary?:return
+            if(!known)result.add(row)
+            else result.add(row.copy(id=IptvMovieIdentity.display(identityKey),name=IptvMovieIdentity.movie(row.name)?.display?:row.name,
+                movieGroup=true,sourceCount=count,variants=listOfNotNull(row,favourite).distinctBy(LiveChannels::sourceKey)))
+        }
+        if(allowed!=null) {
+            // Visit selected source IDs through their index; favourites must not scan the whole catalogue.
+            data class Candidate(val key:String,val order:String,val title:String)
+            val candidates=linkedMapOf<String,Candidate>()
+            allowed.asSequence().chunked(400).forEach { ids ->
+                check()
+                val sql="SELECT owner,position,movie_key,searchable FROM entry WHERE kind='VOD' AND owner IN ($placeholders) AND stable IN ("+ids.joinToString(","){"?"}+")"
+                readableDatabase.rawQuery(sql,(owners+ids).toTypedArray()).use { rows ->
+                    while(rows.moveToNext()) {
+                        val owner=rows.getString(0);val position=rows.getInt(1)
+                        val key=rows.getString(2).ifEmpty{"$owner:$position"}
+                        val candidate=Candidate(key,owner+position.toString().padStart(8,'0'),rows.getString(3))
+                        val old=candidates[key]
+                        candidates[key]=if(old==null)candidate else Candidate(key,minOf(old.order,candidate.order),minOf(old.title,candidate.title))
+                    }
+                }
+            }
+            val ordered=if(alphabetical)candidates.values.sortedWith(compareBy<Candidate>{it.title}.thenBy{it.order}) else candidates.values.sortedBy{it.order}
+            for(candidate in ordered){if(result.size>=limit)break;appendMovie(candidate.key)}
+            return result
+        }
+        val where=mutableListOf("owner IN ($placeholders)","kind='VOD'");val args=owners.toMutableList()
+        if(group!=null){where.add("category=?");args.add(group)}
+        foldedTerms.forEach{where.add("instr(searchable,?)>0");args.add(it)}
+        val identity="CASE WHEN movie_key='' THEN owner||':'||position ELSE movie_key END"
+        val sql="SELECT $identity AS identity,MIN(owner||printf('%08d',position)) AS original_order,MIN(searchable) AS title_order FROM entry WHERE "+
+            where.joinToString(" AND ")+" GROUP BY identity ORDER BY "+(if(alphabetical)"title_order,original_order" else "original_order")+" LIMIT 400 OFFSET ?"
+        var offset=0
+        while(result.size<limit) {
+            check();var visited=0
+            readableDatabase.rawQuery(sql,(args+offset.toString()).toTypedArray()).use { films ->
+                while(result.size<limit&&films.moveToNext()){visited++;appendMovie(films.getString(0))}
+            }
+            if(visited<400)break
+            offset+=visited
+        }
+        return result
+    }
+
+    fun movieCount(lists:List<IptvList>):Int {
+        if(lists.isEmpty())return 0
+        return readableDatabase.rawQuery("SELECT COUNT(DISTINCT CASE WHEN movie_key='' THEN owner||':'||position ELSE movie_key END) FROM entry WHERE kind='VOD' AND owner IN ("+
+            lists.joinToString(","){"?"}+")",lists.map{it.playlistCacheKey}.toTypedArray()).use{it.moveToFirst();it.getInt(0)}
+    }
+
+    fun movieSources(lists:List<IptvList>,movieKey:String,hidden:Set<String>,check:()->Unit={}):List<LiveChannel> {
+        if(lists.isEmpty()||movieKey.isEmpty())return emptyList()
+        val byKey=lists.associateBy(IptvList::playlistCacheKey)
+        val owners=byKey.keys.toList()
+        return readableDatabase.rawQuery("SELECT $movieColumns FROM entry WHERE movie_key=? AND kind='VOD' AND owner IN ("+
+            owners.joinToString(","){"?"}+") ORDER BY owner,position",(listOf(movieKey)+owners).toTypedArray()).use { rows ->
+            buildList {while(rows.moveToNext()){check();if(rows.getString(0) !in hidden)add(movieRow(rows,byKey))}}
+        }
+    }
+
     fun identities(key: String): Set<String> = readableDatabase.rawQuery(
         "SELECT DISTINCT stable FROM entry WHERE owner=?", arrayOf(key)
     ).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
