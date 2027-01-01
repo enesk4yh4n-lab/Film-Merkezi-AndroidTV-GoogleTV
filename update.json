@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packageName": "app.filmmerkezi.tv",
-  "versionCode": 63,
-  "versionName": "2.1.1",
+  "versionCode": 64,
+  "versionName": "2.1.2",
   "minSdk": 23,
-  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v2.1.1/Film-Merkezi-Android-TV-2.1.1.apk",
-  "size": 7492892,
-  "sha256": "f0e0fba230eadfa6286e246d62d210e559b7da89e8249d1ecdd05c1dafb84d3c",
+  "url": "https://github.com/enesk4yh4n-lab/Film-Merkezi-AndroidTV-GoogleTV/releases/download/v2.1.2/Film-Merkezi-Android-TV-2.1.2.apk",
+  "size": 7517468,
+  "sha256": "fc8d75112c5a40f2e1c0d366c761343fda613b61e5b1957b8d9c35e3abcc7972",
   "certificateSha256": "73753d46c206a8f651067541b12f5e038a5d207cca4bee21f8f984a27ed197ed",
-  "notes": "- IPTV listelerinde Canlı, Film ve Dizi türü seçilebiliyor; içerikler ilgili bölümlerde gösteriliyor.\n- Dosyadan liste yükleme 64 MiB ve 250 bin kaydı destekliyor; büyük listeler parçalı işleniyor.\n- Liste senkronizasyonu arka planda sürdürülebiliyor; CANLI ekranında ilerleme ve kayıt sayısı gösteriliyor.\n- Liste türü değişikliklerinde kayıtlı indeks yeniden düzenleniyor; iptal ve hata durumunda önceki liste korunuyor.\n\nMevcut sürümün üzerine kurulabilir. Bazı yayın sunucularında HTTP 403 erişim sorunu sürebilir."
+  "notes": "- M3U listelerinde aynı ad ve yıldaki filmler tek satırda toplanıyor. Alternatif kaynaklar korunuyor.\n- IPTV’de kaynak hata verirse küçük oynatıcı ve tam ekran sıradaki seçeneği deniyor. Tam ekrandaki Kaynak düğmesiyle elle geçiş yapılabiliyor.\n- Adres ve telefon üzerinden M3U aktarımı 64 MiB’a kadar destekleniyor. Liste başına 200.000 benzersiz kayıt alınabiliyor.\n- IPTV oynatıcı, uzantısız MP4, MKV ve HLS adreslerini ayırt ediyor ve her kaynağın kendi oynatma başlıklarını kullanıyor.\n\nMevcut sürümün üzerine kurulabilir. Kayıtlı IPTV listeleri yeniden indirilmeden düzenlenir."
 }
