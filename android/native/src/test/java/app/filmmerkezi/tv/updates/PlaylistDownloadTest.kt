@@ -8,6 +8,16 @@ import org.junit.Test
 import okio.*
 
 class PlaylistDownloadTest {
+    @Test fun trailingHashDoesNotInvalidateAnHttpsDownloadAddress() {
+        val target = "https://media.example.org/list?download=1&token=a%23b"
+        assertEquals(target, UserIptvNetwork.address("$target#")?.toString())
+        assertEquals(target, UserIptvNetwork.publicAddress("$target#")?.toString())
+        assertEquals(target, UserIptvNetwork.address("/list?download=1&token=a%23b#", "https://media.example.org/redirect".toHttpUrl())?.toString())
+        assertNull(UserIptvNetwork.address("$target#section"))
+        assertNull(UserIptvNetwork.address("http://media.example.org/list#"))
+        assertNull(UserIptvNetwork.address("https://user:pass@media.example.org/list#"))
+    }
+
     @Test fun networkDownloadStreams64MiBAndRemovesOverflowFile():Unit=runBlocking {
         val directory=java.nio.file.Files.createTempDirectory("playlist-network-test").toFile()
         var length=PlaylistStream.fileLimit.toLong()

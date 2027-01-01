@@ -84,8 +84,9 @@ internal object UserIptvNetwork {
     private val defaultClient by lazy { OkHttpClient.Builder().followRedirects(true).followSslRedirects(false)
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(14, TimeUnit.SECONDS)
         .addNetworkInterceptor { chain ->
-            if (address(chain.request().url.toString()) == null) throw IOException("IPTV address refused")
-            chain.proceed(chain.request())
+            val request = chain.request()
+            val url = address(request.url.toString()) ?: throw IOException("IPTV address refused")
+            chain.proceed(if (url == request.url) request else request.newBuilder().url(url).build())
         }.build() }
     val client:OkHttpClient get()=configuredClient?:defaultClient
 
@@ -122,7 +123,9 @@ internal object UserIptvNetwork {
                     if (!allowed(request.url)) throw IOException("Public media address refused")
                     val response = chain.proceed(request)
                     if (!redirects || response.code !in setOf(301, 302, 303, 307, 308)) return@addInterceptor response
-                    val next = response.use { it.header("Location")?.let(request.url::resolve) }
+                    val next = response.use {
+                        it.header("Location")?.let(request.url::resolve)?.withoutEmptyFragment()
+                    }
                     if (next == null || hop == 5 || request.url.isHttps && !next.isHttps)
                         throw IOException("Invalid live media redirect")
                     request = request.newBuilder().url(next).removeHeader("Cookie").removeHeader("Authorization").build()
@@ -165,10 +168,14 @@ internal object UserIptvNetwork {
 
     fun address(raw: String, base: HttpUrl? = null): HttpUrl? {
         if (raw.isBlank() || raw.length > 4096) return null
-        return (if (base == null) raw.toHttpUrlOrNull() else base.resolve(raw))?.takeIf {
+        return (if (base == null) raw.toHttpUrlOrNull() else base.resolve(raw))?.withoutEmptyFragment()?.takeIf {
             it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.fragment == null
         }
     }
+
+    // A trailing hash in a redirect Location represents an empty browser fragment.
+    private fun HttpUrl.withoutEmptyFragment(): HttpUrl =
+        if (encodedFragment == "") newBuilder().fragment(null).build() else this
 
     fun read(input: InputStream, limit: Int, check: () -> Unit = {}): ByteArray {
         val output = ByteArrayOutputStream()

@@ -14,14 +14,11 @@ Film Merkezi Klasik, TV kumandası veya dokunmatik ekranla kullanılan Türkçe 
 
 Görsellere tıklayarak büyütebilirsiniz. Ekranlar 2.1.0 sürümünden alınmıştır; katalog içeriği yüklü eklentilere göre değişir.
 
-## Son sürüm: 2.1.2
+## Son sürüm: 2.1.3
 
-- M3U listelerinde aynı ad ve yıldaki filmler tek satırda toplanıyor. Alternatif kaynaklar korunuyor.
-- IPTV’de kaynak hata verirse küçük oynatıcı ve tam ekran sıradaki seçeneği deniyor. Tam ekrandaki Kaynak düğmesiyle elle geçiş yapılabiliyor.
-- Adres ve telefon üzerinden M3U aktarımı 64 MiB’a kadar destekleniyor. Liste başına 200.000 benzersiz kayıt alınabiliyor.
-- IPTV oynatıcı, uzantısız MP4, MKV ve HLS adreslerini ayırt ediyor ve her kaynağın kendi oynatma başlıklarını kullanıyor.
+- Dropbox’a yönlenen bazı kısa M3U adresleri artık IPTV’de doğrudan eklenebiliyor.
 
-Mevcut sürümün üzerine kurulabilir. Kayıtlı IPTV listeleri yeniden indirilmeden düzenlenir.
+Mevcut sürümün üzerine kurulabilir.
 
 ## TV’ye kurulum
 
